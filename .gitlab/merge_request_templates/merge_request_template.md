@@ -20,6 +20,20 @@ MR의 주요 내용을 간단히 요약해주세요.
 - [ ] 문서 업데이트가 포함되었습니다.
 - [ ] 코드 리뷰를 위한 사전 검토를 완료했습니다.
 
+### 🔒 하네스 체크리스트
+
+<!--
+판단 정책: docs/harness/POLICY.md · 완료 게이트: AGENTS.md §4
+-->
+
+- [ ] **계약 검증**: FE/BE 공유 계약(필드명·상태코드)이 걸린 변경이면 계약 테스트 통과 증거 첨부. (계약 없음 → 아래 근거 한 줄)
+      - 근거(계약 없을 때):
+- [ ] **결정 기록**: 기술 결정·판단(라이브러리·🟡 항목·테스트 채택/생략 등)이 있으면 `docs/decisions/`에 ADR 기록.
+      - ADR 번호:
+- [ ] **필드명 camelCase** 준수 (snake 응답 없음). 계약 변경 시 CONTRACT.md·FE/BE 양쪽 반영.
+- [ ] **문서 최신화**: 규칙/판단 로직 변경은 정본(AGENTS/POLICY/CONTRACT)에만 반영(어댑터 복제 금지). 문서 이동·삭제 시 링크 정상(`node docs/harness/templates/check-links.mjs`).
+- [ ] **가짜 완료 없음**: TODO / `test.skip` / `@Disabled` / 빈 스텁을 완료로 포함하지 않음.
+
 ## 📄 Description
 
 <!--
