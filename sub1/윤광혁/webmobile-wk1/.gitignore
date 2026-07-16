@@ -1,0 +1,7 @@
+frontend/node_modules/
+backend/.gradle/
+backend/.gradle-user-home/
+backend/build/
+backend/bin/
+recovery-tools/
+*.log
