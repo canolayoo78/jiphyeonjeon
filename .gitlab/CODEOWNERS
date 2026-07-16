@@ -1,0 +1,11 @@
+# CODEOWNERS — 경로별 리뷰 오너 (AGENTS.md 협업 규칙 · TEAM-KICKOFF §2)
+# 강제: 이 파일 + GitLab 보호브랜치 "코드 오너 승인 필수" 설정을 함께 켜야 발동.
+# username 매핑 근거: 커밋 이메일 ↔ GitLab @username 1:1.
+
+/backend/    @thdwjdrl401
+/frontend/   @yl656982
+/ai/         @canolayoo78
+
+# 정본 문서·계약·결정은 3영역 공동 리뷰
+/docs/       @thdwjdrl401 @yl656982 @canolayoo78
+/AGENTS.md   @thdwjdrl401 @yl656982 @canolayoo78
