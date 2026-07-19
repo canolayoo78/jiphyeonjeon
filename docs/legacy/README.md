@@ -1,6 +1,6 @@
 # 레거시 문서 (참고용 · 대체됨)
 
-> 구 SSAFY 그룹 화상회의 스켈레톤 기준 문서들이다. **LiveClass AI 재설계로 대체됨** — 현행 기준선은 [../ARCHITECTURE.md](../ARCHITECTURE.md) · [../CP-ROADMAP.md](../CP-ROADMAP.md) · [../decisions/](../decisions/). 근거: [../decisions/0003-greenfield-redesign.md](../decisions/0003-greenfield-redesign.md)
+> 구 SSAFY 그룹 화상회의 스켈레톤 기준 문서들이다. **LiveClass AI 재설계로 대체됨** — 현행 기준선은 [../ARCHITECTURE.md](../ARCHITECTURE.md) · [../CP-ROADMAP.md](../CP-ROADMAP.md) · [../decisions/](../decisions/). 근거: [../decisions/songjeongki/0003-greenfield-redesign.md](../decisions/songjeongki/0003-greenfield-redesign.md)
 >
 > 삭제하지 않고 보관한다(도메인 용어·API 규격 등 참고 가치). 새 설계와 충돌 시 **현행 문서가 우선**한다.
 
