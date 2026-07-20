@@ -1,0 +1,835 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>RAG Pipeline Visualizer</title>
+<style>
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+:root {
+  --primary: #2563eb;
+  --primary-light: #dbeafe;
+  --success: #16a34a;
+  --success-light: #dcfce7;
+  --success-text: #166534;
+  --warning: #d97706;
+  --warning-light: #fef3c7;
+  --error: #dc2626;
+  --error-light: #fee2e2;
+  --error-text: #991b1b;
+  --gray: #6b7280;
+  --gray-light: #f3f4f6;
+  --border: #e5e7eb;
+  --text: #111827;
+  --text-muted: #6b7280;
+  --white: #ffffff;
+  --shadow: 0 1px 3px rgba(0,0,0,.1), 0 1px 2px rgba(0,0,0,.06);
+}
+
+body {
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  background: #f0f4f8;
+  color: var(--text);
+  min-height: 100vh;
+}
+
+/* ── Header ── */
+header {
+  background: linear-gradient(135deg, #1e40af 0%, #2563eb 100%);
+  color: white;
+  padding: 1.25rem 2rem;
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+}
+header .logo { font-size: 1.75rem; }
+header h1 { font-size: 1.375rem; font-weight: 700; }
+header p  { font-size: 0.8rem; opacity: .8; margin-top: .15rem; }
+
+/* ── Tabs ── */
+.tab-nav {
+  display: flex;
+  background: white;
+  border-bottom: 2px solid var(--border);
+  padding: 0 2rem;
+}
+.tab-btn {
+  padding: .875rem 1.375rem;
+  border: none;
+  background: none;
+  cursor: pointer;
+  font-size: .9rem;
+  font-weight: 500;
+  color: var(--text-muted);
+  border-bottom: 2.5px solid transparent;
+  margin-bottom: -2px;
+  transition: color .2s, border-color .2s;
+}
+.tab-btn:hover  { color: var(--primary); }
+.tab-btn.active { color: var(--primary); border-bottom-color: var(--primary); }
+
+/* ── Layout ── */
+.tab-content { display: none; padding: 1.5rem 2rem; max-width: 860px; margin: 0 auto; }
+.tab-content.active { display: block; }
+
+/* ── Card ── */
+.card {
+  background: white;
+  border-radius: .75rem;
+  padding: 1.375rem 1.5rem;
+  box-shadow: var(--shadow);
+  margin-bottom: 1rem;
+}
+.card-title {
+  font-size: 1rem;
+  font-weight: 600;
+  margin-bottom: .375rem;
+}
+.card-desc {
+  font-size: .85rem;
+  color: var(--text-muted);
+  margin-bottom: 1rem;
+}
+
+/* ── Buttons ── */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  gap: .4rem;
+  padding: .55rem 1.125rem;
+  border: none;
+  border-radius: .5rem;
+  font-size: .9rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background .2s, opacity .2s;
+}
+.btn-primary { background: var(--primary); color: white; }
+.btn-primary:hover:not(:disabled) { background: #1d4ed8; }
+.btn-danger { background: #ef4444; color: white; font-size: .8rem; padding: .35rem .75rem; }
+.btn-danger:hover:not(:disabled) { background: #dc2626; }
+.btn-gray   { background: var(--gray); color: white; }
+.btn-gray:hover:not(:disabled) { background: #4b5563; }
+.btn:disabled { opacity: .5; cursor: not-allowed; }
+
+/* ── Upload ── */
+.upload-area {
+  border: 2px dashed var(--border);
+  border-radius: .625rem;
+  padding: 1.75rem;
+  text-align: center;
+  cursor: pointer;
+  transition: border-color .2s, background .2s;
+  position: relative;
+}
+.upload-area:hover, .upload-area.drag-over {
+  border-color: var(--primary);
+  background: var(--primary-light);
+}
+.upload-area input[type=file] {
+  position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; height: 100%;
+}
+.upload-icon  { font-size: 2rem; margin-bottom: .5rem; }
+.upload-hint  { font-size: .875rem; color: var(--text-muted); }
+.upload-hint span { color: var(--primary); font-weight: 500; }
+
+/* ── Pipeline step cards ── */
+.pipeline { display: flex; flex-direction: column; gap: .5rem; margin-bottom: 1rem; }
+
+.step-card {
+  background: white;
+  border-radius: .625rem;
+  padding: .875rem 1.125rem;
+  box-shadow: var(--shadow);
+  border-left: 4px solid var(--border);
+  transition: border-color .3s, background .3s;
+}
+.step-card.loading { border-left-color: var(--warning); background: var(--warning-light); }
+.step-card.done    { border-left-color: var(--success); background: var(--success-light); }
+.step-card.error   { border-left-color: var(--error);   background: var(--error-light); }
+
+.step-row   { display: flex; align-items: center; gap: .75rem; }
+.step-icon  {
+  width: 1.75rem; height: 1.75rem; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
+  font-size: .85rem; flex-shrink: 0;
+  background: var(--gray-light); color: var(--gray);
+  transition: background .3s, color .3s;
+}
+.step-card.loading .step-icon { background: var(--warning); color: white; animation: spin .8s linear infinite; }
+.step-card.done    .step-icon { background: var(--success); color: white; }
+.step-card.error   .step-icon { background: var(--error);   color: white; }
+
+@keyframes spin { to { transform: rotate(360deg); } }
+
+.step-meta   { flex: 1; }
+.step-num    { font-size: .7rem; color: var(--text-muted); text-transform: uppercase; letter-spacing: .05em; }
+.step-name   { font-size: .925rem; font-weight: 600; }
+.step-detail {
+  margin-top: .5rem;
+  padding-left: 2.5rem;
+  font-size: .85rem;
+  color: var(--text-muted);
+  animation: fadeIn .3s;
+}
+.step-card.done  .step-detail { color: var(--success-text); }
+.step-card.error .step-detail { color: var(--error-text); }
+
+@keyframes fadeIn { from { opacity:0; transform: translateY(-4px); } to { opacity:1; transform:none; } }
+
+/* ── Tags ── */
+.tags { margin-top: .375rem; display: flex; flex-wrap: wrap; gap: .25rem; }
+.tag {
+  display: inline-block;
+  background: white;
+  border: 1px solid var(--border);
+  border-radius: 1rem;
+  padding: .1rem .55rem;
+  font-size: .78rem;
+  color: var(--text-muted);
+}
+
+/* ── Chunk cards ── */
+.chunks-list  { display: flex; flex-direction: column; gap: .5rem; margin-top: .625rem; }
+.chunk-card   {
+  background: white;
+  border: 1px solid var(--border);
+  border-radius: .5rem;
+  padding: .75rem 1rem;
+  animation: fadeIn .3s;
+}
+.chunk-meta   { display: flex; align-items: center; gap: .625rem; margin-bottom: .375rem; flex-wrap: wrap; }
+.chunk-rank   { font-size: .78rem; color: var(--text-muted); font-weight: 600; }
+.chunk-sim    {
+  background: var(--primary);
+  color: white;
+  padding: .1rem .45rem;
+  border-radius: .3rem;
+  font-size: .78rem;
+  font-weight: 700;
+}
+.chunk-source {
+  background: var(--primary-light);
+  color: var(--primary);
+  padding: .1rem .45rem;
+  border-radius: .3rem;
+  font-size: .78rem;
+}
+.chunk-content {
+  font-size: .85rem; line-height: 1.6; color: var(--text);
+  max-height: 90px; overflow: hidden;
+  display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical;
+}
+
+/* ── Answer ── */
+.answer-box {
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  border-radius: .5rem;
+  padding: 1rem 1.125rem;
+  margin-top: .625rem;
+  font-size: .925rem;
+  line-height: 1.8;
+  color: #1e3a8a;
+  white-space: pre-wrap;
+  animation: fadeIn .3s;
+}
+
+/* ── Query history ── */
+.history-list { display: flex; flex-direction: column; gap: .5rem; }
+.history-item {
+  border: 1px solid var(--border);
+  border-radius: .5rem;
+  overflow: hidden;
+}
+.history-question {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  padding: .75rem 1rem;
+  cursor: pointer;
+  font-size: .9rem;
+  font-weight: 500;
+  background: white;
+  transition: background .15s;
+}
+.history-question:hover { background: var(--gray-light); }
+.history-toggle-icon {
+  color: var(--text-muted);
+  font-size: .7rem;
+  flex-shrink: 0;
+  transition: transform .2s;
+}
+.history-item.open .history-toggle-icon { transform: rotate(90deg); }
+.history-answer {
+  padding: 1rem 1.125rem;
+  background: #eff6ff;
+  border-top: 1px solid #bfdbfe;
+  font-size: .9rem;
+  line-height: 1.8;
+  color: #1e3a8a;
+  white-space: pre-wrap;
+}
+
+/* ── Sources table ── */
+.sources-table { width: 100%; border-collapse: collapse; font-size: .875rem; }
+.sources-table th, .sources-table td {
+  padding: .5rem .75rem;
+  text-align: left;
+  border-bottom: 1px solid var(--border);
+  vertical-align: middle;
+}
+.sources-table th { color: var(--text-muted); font-weight: 500; }
+.sources-table tr:last-child td { border-bottom: none; }
+.sources-table tbody tr:hover { background: var(--gray-light); }
+
+/* ── Search box ── */
+.search-row { display: flex; gap: .75rem; }
+.search-row input {
+  flex: 1;
+  padding: .625rem 1rem;
+  border: 1.5px solid var(--border);
+  border-radius: .5rem;
+  font-size: .925rem;
+  outline: none;
+  transition: border-color .2s;
+}
+.search-row input:focus { border-color: var(--primary); }
+
+/* ── Toast ── */
+#toast-container { position: fixed; bottom: 1.5rem; right: 1.5rem; z-index: 9999; display: flex; flex-direction: column; gap: .5rem; }
+.toast {
+  padding: .75rem 1.125rem;
+  border-radius: .5rem;
+  font-size: .875rem;
+  color: white;
+  box-shadow: 0 4px 12px rgba(0,0,0,.15);
+  animation: slideIn .3s ease;
+}
+.toast.success { background: var(--success); }
+.toast.error   { background: var(--error); }
+.toast.info    { background: var(--primary); }
+
+@keyframes slideIn { from { opacity:0; transform: translateX(1rem); } to { opacity:1; transform:none; } }
+
+/* ── Misc ── */
+.empty-msg { font-size: .875rem; color: var(--text-muted); padding: .5rem 0; }
+.row { display: flex; align-items: center; justify-content: space-between; margin-bottom: .75rem; }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="logo">🔍</div>
+  <div>
+    <h1>RAG Pipeline Visualizer</h1>
+    <p>BGE-M3 + pgvector + LLM · 파이프라인을 단계별로 시각화합니다</p>
+  </div>
+</header>
+
+<div class="tab-nav">
+  <button class="tab-btn active" onclick="showTab('index', this)">📁 문서 관리 / 인덱싱</button>
+  <button class="tab-btn"        onclick="showTab('similarity', this)">🔍 유사도 검색</button>
+  <button class="tab-btn"        onclick="showTab('query', this)">💬 질문하기</button>
+</div>
+
+<!-- ══════════════════════ Tab 1: 인덱싱 ══════════════════════ -->
+<div id="tab-index" class="tab-content active">
+
+  <!-- 파일 업로드 -->
+  <div class="card">
+    <div class="card-title">파일 업로드</div>
+    <div class="card-desc">.txt/.pptx 파일을 업로드하면 documents/ 폴더에 저장됩니다. 이후 파이프라인을 실행하면 벡터 DB에 반영됩니다.</div>
+    <div class="upload-area" id="upload-area">
+      <input type="file" id="file-input" accept=".txt,.pptx" multiple>
+      <div class="upload-icon">📄</div>
+      <div class="upload-hint">여기를 <span>클릭</span>하거나 .txt/.pptx 파일을 드래그하세요</div>
+    </div>
+  </div>
+
+  <!-- 파이프라인 실행 -->
+  <div class="card">
+    <div class="row">
+      <div>
+        <div class="card-title">인덱싱 파이프라인 실행</div>
+        <div class="card-desc" style="margin-bottom:0">documents/ 폴더를 스캔해 변경분만 BGE-M3로 임베딩 후 pgvector에 저장합니다.</div>
+      </div>
+      <button class="btn btn-primary" id="run-index-btn" onclick="runIndexing()">▶ 실행</button>
+    </div>
+  </div>
+
+  <div class="pipeline" id="index-pipeline"></div>
+
+  <!-- DB 저장 현황 -->
+  <div class="card">
+    <div class="row">
+      <div class="card-title">벡터 DB 저장 현황</div>
+      <button class="btn btn-gray" style="font-size:.8rem;padding:.35rem .75rem" onclick="loadSources()">새로고침</button>
+    </div>
+    <div id="sources-list"><span class="empty-msg">로드 중...</span></div>
+  </div>
+
+</div>
+
+<!-- ══════════════════════ Tab 2: 유사도 검색 ══════════════════════ -->
+<div id="tab-similarity" class="tab-content">
+
+  <div class="card">
+    <div class="card-title" style="margin-bottom:.75rem">유사도 검색</div>
+    <div class="card-desc">문장을 입력하면 LLM 답변 생성 없이, pgvector에 저장된 청크 중 코사인 유사도가 가장 높은 문장들을 바로 보여줍니다.</div>
+    <div class="search-row">
+      <input type="text" id="similarity-input" placeholder="비교할 문장을 입력하세요..."
+             onkeydown="if(event.key==='Enter') runSimilaritySearch()">
+      <button class="btn btn-primary" id="run-similarity-btn" onclick="runSimilaritySearch()">🔍 검색</button>
+    </div>
+  </div>
+
+  <div class="pipeline" id="similarity-pipeline"></div>
+
+</div>
+
+<!-- ══════════════════════ Tab 3: 질문하기 ══════════════════════ -->
+<div id="tab-query" class="tab-content">
+
+  <div class="card">
+    <div class="card-title" style="margin-bottom:.75rem">질문하기</div>
+    <div class="search-row">
+      <input type="text" id="query-input" placeholder="질문을 입력하세요..."
+             onkeydown="if(event.key==='Enter') runQuery()">
+      <button class="btn btn-primary" id="run-query-btn" onclick="runQuery()">🔎 검색</button>
+    </div>
+  </div>
+
+  <div class="pipeline" id="query-pipeline"></div>
+
+  <!-- 질문 기록 -->
+  <div class="card">
+    <div class="card-title" style="margin-bottom:.75rem">질문 기록</div>
+    <div class="history-list" id="query-history-list">
+      <span class="empty-msg">아직 질문 기록이 없습니다.</span>
+    </div>
+  </div>
+
+</div>
+
+<div id="toast-container"></div>
+
+<script>
+/* ════════════════════════════════════════════
+   탭 전환
+════════════════════════════════════════════ */
+function showTab(name, btn) {
+  document.querySelectorAll('.tab-content').forEach(el => el.classList.remove('active'));
+  document.querySelectorAll('.tab-btn').forEach(el => el.classList.remove('active'));
+  document.getElementById('tab-' + name).classList.add('active');
+  btn.classList.add('active');
+  if (name === 'index') loadSources();
+}
+
+/* ════════════════════════════════════════════
+   파이프라인 스텝 정의
+════════════════════════════════════════════ */
+const INDEX_STEPS = [
+  { id: 'ensure_table',   num: 1, name: '테이블 준비' },
+  { id: 'scan_directory', num: 2, name: '디렉토리 스캔' },
+  { id: 'sync_deleted',   num: 3, name: '삭제 동기화' },
+  { id: 'filter_targets', num: 4, name: '처리 대상 선별' },
+  { id: 'load_and_chunk', num: 5, name: '문서 로드 & 청킹' },
+  { id: 'embed_chunks',   num: 6, name: 'BGE-M3 임베딩' },
+  { id: 'store',          num: 7, name: 'pgvector 저장' },
+];
+
+const SIMILARITY_STEPS = [
+  { id: 'query_received', num: 1, name: '문장 수신' },
+  { id: 'embed_query',    num: 2, name: '쿼리 임베딩' },
+  { id: 'vector_search',  num: 3, name: '벡터 검색 (Top-K)' },
+];
+
+const QUERY_STEPS = [
+  { id: 'query_received',   num: 1, name: '질문 수신' },
+  { id: 'embed_query',      num: 2, name: '쿼리 임베딩' },
+  { id: 'vector_search',    num: 3, name: '벡터 검색 (Top-K)' },
+  { id: 'assemble_context', num: 4, name: '컨텍스트 조립' },
+  { id: 'generate',         num: 5, name: 'LLM 답변 생성' },
+];
+
+/* ════════════════════════════════════════════
+   파이프라인 렌더링
+════════════════════════════════════════════ */
+function renderPipeline(containerId, steps) {
+  const el = document.getElementById(containerId);
+  el.innerHTML = steps.map(s => `
+    <div class="step-card" id="sc-${containerId}-${s.id}">
+      <div class="step-row">
+        <div class="step-icon" id="si-${containerId}-${s.id}">○</div>
+        <div class="step-meta">
+          <div class="step-num">STEP ${s.num}</div>
+          <div class="step-name">${s.name}</div>
+        </div>
+      </div>
+      <div class="step-detail" id="sd-${containerId}-${s.id}" style="display:none"></div>
+    </div>
+  `).join('');
+}
+
+function updateStep(containerId, stepId, status, message, extra) {
+  const card   = document.getElementById(`sc-${containerId}-${stepId}`);
+  const icon   = document.getElementById(`si-${containerId}-${stepId}`);
+  const detail = document.getElementById(`sd-${containerId}-${stepId}`);
+  if (!card) return;
+
+  card.className = `step-card ${status}`;
+
+  if      (status === 'loading') icon.textContent = '↻';
+  else if (status === 'done')    icon.textContent = '✓';
+  else if (status === 'error')   icon.textContent = '✗';
+
+  if (message || extra) {
+    detail.style.display = 'block';
+    detail.innerHTML = '';
+
+    if (message) {
+      const p = document.createElement('div');
+      p.textContent = message;
+      detail.appendChild(p);
+    }
+
+    if (extra) buildExtraContent(detail, extra);
+  }
+}
+
+function buildExtraContent(container, extra) {
+  // 파일 태그
+  if (extra.files && extra.files.length) {
+    const div = document.createElement('div');
+    div.className = 'tags';
+    div.innerHTML = extra.files.map(f => `<span class="tag">📄 ${esc(f)}</span>`).join('');
+    container.appendChild(div);
+  }
+  if (extra.targets && extra.targets.length) {
+    const div = document.createElement('div');
+    div.className = 'tags';
+    div.innerHTML = extra.targets.map(f => `<span class="tag">🔄 ${esc(f)}</span>`).join('');
+    container.appendChild(div);
+  }
+
+  // 검색된 청크
+  if (extra.chunks && extra.chunks.length) {
+    const list = document.createElement('div');
+    list.className = 'chunks-list';
+    list.innerHTML = extra.chunks.map((c, i) => `
+      <div class="chunk-card">
+        <div class="chunk-meta">
+          <span class="chunk-rank">${i + 1}위</span>
+          <span class="chunk-sim">유사도 ${c.similarity}</span>
+          <span class="chunk-source">📄 ${esc(c.source)}</span>
+        </div>
+        <div class="chunk-content">${esc(c.content)}</div>
+      </div>
+    `).join('');
+    container.appendChild(list);
+  }
+
+  // LLM 답변
+  if (extra.answer) {
+    const box = document.createElement('div');
+    box.className = 'answer-box';
+    box.textContent = extra.answer;
+    container.appendChild(box);
+  }
+}
+
+function esc(text) {
+  return String(text)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+/* ════════════════════════════════════════════
+   인덱싱 파이프라인 실행
+════════════════════════════════════════════ */
+function runIndexing() {
+  const btn = document.getElementById('run-index-btn');
+  btn.disabled = true;
+  btn.textContent = '실행 중...';
+  renderPipeline('index-pipeline', INDEX_STEPS);
+
+  const es = new EventSource('/api/index-stream');
+
+  es.onmessage = (e) => {
+    const data = JSON.parse(e.data);
+    if (data.step === '__end__') {
+      es.close();
+      btn.disabled = false;
+      btn.textContent = '▶ 실행';
+      loadSources();
+      return;
+    }
+    if (data.step === 'error') {
+      showToast('오류: ' + data.message, 'error');
+      es.close();
+      btn.disabled = false;
+      btn.textContent = '▶ 실행';
+      return;
+    }
+    updateStep('index-pipeline', data.step, data.status, data.message, data);
+  };
+
+  es.onerror = () => {
+    showToast('서버 연결이 끊겼습니다', 'error');
+    es.close();
+    btn.disabled = false;
+    btn.textContent = '▶ 실행';
+  };
+}
+
+/* ════════════════════════════════════════════
+   유사도 검색 파이프라인 실행
+════════════════════════════════════════════ */
+function runSimilaritySearch() {
+  const q = document.getElementById('similarity-input').value.trim();
+  if (!q) { showToast('비교할 문장을 입력하세요', 'info'); return; }
+
+  const btn = document.getElementById('run-similarity-btn');
+  btn.disabled = true;
+  btn.textContent = '검색 중...';
+  renderPipeline('similarity-pipeline', SIMILARITY_STEPS);
+  updateStep('similarity-pipeline', 'query_received', 'loading', '');
+
+  const es = new EventSource('/api/similarity-stream?q=' + encodeURIComponent(q));
+
+  es.onmessage = (e) => {
+    const data = JSON.parse(e.data);
+    if (data.step === '__end__') {
+      es.close();
+      btn.disabled = false;
+      btn.textContent = '🔍 검색';
+      return;
+    }
+    if (data.step === 'error') {
+      showToast('오류: ' + data.message, 'error');
+      es.close();
+      btn.disabled = false;
+      btn.textContent = '🔍 검색';
+      return;
+    }
+    updateStep('similarity-pipeline', data.step, data.status, data.message, data);
+  };
+
+  es.onerror = () => {
+    showToast('서버 연결이 끊겼습니다', 'error');
+    es.close();
+    btn.disabled = false;
+    btn.textContent = '🔍 검색';
+  };
+}
+
+/* ════════════════════════════════════════════
+   쿼리 파이프라인 실행
+════════════════════════════════════════════ */
+function runQuery() {
+  const q = document.getElementById('query-input').value.trim();
+  if (!q) { showToast('질문을 입력하세요', 'info'); return; }
+
+  const btn = document.getElementById('run-query-btn');
+  btn.disabled = true;
+  btn.textContent = '검색 중...';
+  renderPipeline('query-pipeline', QUERY_STEPS);
+  updateStep('query-pipeline', 'query_received', 'loading', '');
+
+  let answer = null;
+  const es = new EventSource('/api/query-stream?q=' + encodeURIComponent(q));
+
+  es.onmessage = (e) => {
+    const data = JSON.parse(e.data);
+    if (data.step === 'generate' && data.status === 'done') {
+      answer = data.answer;
+    }
+    if (data.step === '__end__') {
+      es.close();
+      btn.disabled = false;
+      btn.textContent = '🔎 검색';
+      if (answer) addQueryHistory(q, answer);
+      return;
+    }
+    if (data.step === 'error') {
+      showToast('오류: ' + data.message, 'error');
+      es.close();
+      btn.disabled = false;
+      btn.textContent = '🔎 검색';
+      return;
+    }
+    updateStep('query-pipeline', data.step, data.status, data.message, data);
+  };
+
+  es.onerror = () => {
+    showToast('서버 연결이 끊겼습니다', 'error');
+    es.close();
+    btn.disabled = false;
+    btn.textContent = '🔎 검색';
+  };
+}
+
+/* ════════════════════════════════════════════
+   질문 기록 (클릭 시 답변 토글)
+════════════════════════════════════════════ */
+const queryHistory = [];
+let queryHistoryId = 0;
+
+function addQueryHistory(question, answer) {
+  queryHistory.unshift({ id: ++queryHistoryId, question, answer, open: false });
+  renderQueryHistory();
+}
+
+function renderQueryHistory() {
+  const container = document.getElementById('query-history-list');
+  if (!queryHistory.length) {
+    container.innerHTML = '<span class="empty-msg">아직 질문 기록이 없습니다.</span>';
+    return;
+  }
+  container.innerHTML = queryHistory.map(item => `
+    <div class="history-item ${item.open ? 'open' : ''}">
+      <div class="history-question" onclick="toggleQueryHistory(${item.id})">
+        <span class="history-toggle-icon">▶</span>
+        <span>${esc(item.question)}</span>
+      </div>
+      ${item.open ? `<div class="history-answer">${esc(item.answer)}</div>` : ''}
+    </div>
+  `).join('');
+}
+
+function toggleQueryHistory(id) {
+  const item = queryHistory.find(h => h.id === id);
+  if (!item) return;
+  item.open = !item.open;
+  renderQueryHistory();
+}
+
+/* ════════════════════════════════════════════
+   소스 목록 로드 & 삭제
+════════════════════════════════════════════ */
+async function loadSources() {
+  const container = document.getElementById('sources-list');
+  container.innerHTML = '<span class="empty-msg">로드 중...</span>';
+  try {
+    const res  = await fetch('/api/sources');
+    const data = await res.json();
+    if (!data.sources || !data.sources.length) {
+      container.innerHTML = '<span class="empty-msg">저장된 데이터 없음 — 파이프라인을 실행하세요.</span>';
+      return;
+    }
+    const totalChunks = data.sources.reduce((s, r) => s + r.chunk_count, 0);
+    container.innerHTML = `
+      <p style="font-size:.8rem;color:var(--text-muted);margin-bottom:.75rem">
+        총 ${data.sources.length}개 파일 · ${totalChunks}개 청크
+      </p>
+      <table class="sources-table">
+        <thead>
+          <tr><th>파일명</th><th>청크 수</th><th>작업</th></tr>
+        </thead>
+        <tbody>
+          ${data.sources.map(s => `
+            <tr id="row-${esc(s.source)}">
+              <td>📄 ${esc(s.source)}</td>
+              <td><strong>${s.chunk_count}</strong>개</td>
+              <td>
+                <button class="btn btn-danger"
+                  onclick="deleteSource('${esc(s.source)}')">🗑 삭제</button>
+              </td>
+            </tr>
+          `).join('')}
+        </tbody>
+      </table>
+      <p style="font-size:.78rem;color:var(--text-muted);margin-top:.625rem">
+        삭제 시 pgvector 청크 + documents/ 원본 파일이 함께 제거됩니다.
+      </p>
+    `;
+  } catch (err) {
+    container.innerHTML = `<span class="empty-msg">오류: ${err.message}</span>`;
+  }
+}
+
+async function deleteSource(filename) {
+  if (!confirm(`"${filename}" 을(를) 삭제하시겠습니까?\n(pgvector 청크 + 원본 파일이 모두 제거됩니다)`)) return;
+
+  try {
+    const res  = await fetch('/api/sources/' + encodeURIComponent(filename), { method: 'DELETE' });
+    const data = await res.json();
+    if (data.success) {
+      showToast(`✅ ${filename} 삭제 완료 (${data.deleted_chunks}개 청크 제거)`, 'success');
+      loadSources();
+    } else {
+      showToast('삭제 실패', 'error');
+    }
+  } catch (err) {
+    showToast('오류: ' + err.message, 'error');
+  }
+}
+
+/* ════════════════════════════════════════════
+   파일 업로드
+════════════════════════════════════════════ */
+const uploadArea = document.getElementById('upload-area');
+const fileInput  = document.getElementById('file-input');
+
+uploadArea.addEventListener('dragover', e => { e.preventDefault(); uploadArea.classList.add('drag-over'); });
+uploadArea.addEventListener('dragleave', () => uploadArea.classList.remove('drag-over'));
+uploadArea.addEventListener('drop', e => {
+  e.preventDefault();
+  uploadArea.classList.remove('drag-over');
+  const files = Array.from(e.dataTransfer.files).filter(f => f.name.endsWith('.txt') || f.name.endsWith('.pptx'));
+  if (!files.length) { showToast('.txt 또는 .pptx 파일만 업로드 가능합니다', 'error'); return; }
+  uploadFiles(files);
+});
+
+fileInput.addEventListener('change', () => {
+  const files = Array.from(fileInput.files);
+  if (files.length) uploadFiles(files);
+  fileInput.value = '';
+});
+
+async function uploadFiles(files) {
+  for (const file of files) {
+    const fd = new FormData();
+    fd.append('file', file);
+    try {
+      const res  = await fetch('/api/upload', { method: 'POST', body: fd });
+      const data = await res.json();
+      if (data.success) {
+        showToast(`📤 ${file.name} 업로드 완료`, 'success');
+      } else {
+        showToast(`❌ ${file.name}: ${data.error}`, 'error');
+      }
+    } catch (err) {
+      showToast(`오류: ${err.message}`, 'error');
+    }
+  }
+  loadSources();
+}
+
+/* ════════════════════════════════════════════
+   Toast 알림
+════════════════════════════════════════════ */
+function showToast(msg, type = 'info') {
+  const container = document.getElementById('toast-container');
+  const toast = document.createElement('div');
+  toast.className = `toast ${type}`;
+  toast.textContent = msg;
+  container.appendChild(toast);
+  setTimeout(() => {
+    toast.style.transition = 'opacity .3s';
+    toast.style.opacity = '0';
+    setTimeout(() => toast.remove(), 300);
+  }, 3000);
+}
+
+/* ════════════════════════════════════════════
+   초기화
+════════════════════════════════════════════ */
+renderPipeline('index-pipeline', INDEX_STEPS);
+renderPipeline('similarity-pipeline', SIMILARITY_STEPS);
+renderPipeline('query-pipeline', QUERY_STEPS);
+loadSources();
+</script>
+</body>
+</html>
