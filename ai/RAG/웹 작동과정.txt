@@ -1,0 +1,3 @@
+웹 실행 
+cd web
+uvicorn main:app --reload
