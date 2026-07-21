@@ -2,7 +2,7 @@
 
 > 📍 하네스 개요: [docs/harness/README.md](harness/README.md) · 정본 규칙: [AGENTS.md](../AGENTS.md) · 아키텍처: [ARCHITECTURE.md](ARCHITECTURE.md)
 >
-> **FE↔Spring**, **Spring↔AI(RabbitMQ/HTTP)**, **AI→Spring(Redis Streams/callback)** 이 동시에 지켜야 어긋나지 않는 계약. 한쪽이 바꾸면 다른 쪽이 깨지는 항목만.
+> **FE↔Spring**, **Spring→LiveKit→AI(explicit dispatch)**, **Spring↔AI(RabbitMQ/HTTP)**, **AI→Spring(Redis Streams/callback)** 이 동시에 지켜야 어긋나지 않는 계약. 한쪽이 바꾸면 다른 쪽이 깨지는 항목만.
 > (구 화상회의 명세 [SPEC.md](legacy/SPEC.md)는 참고용 — [decisions/songjeongki/0003](decisions/songjeongki/0003-greenfield-redesign.md))
 
 ---
@@ -34,15 +34,41 @@
 잡 envelope: `{ jobId, idempotencyKey, tenantId, courseId, lessonId, taskType, inputRefs, policy, contractVersion, correlationId }`. taskType: `PPTX_PARSE|EMBED|CANDIDATE_GEN|STT_2PASS`. (라이브 STT는 배치 아님 — Redis Streams §3-3. 트랜스코드는 없음 — VOD=Egress 녹화, [decisions/songjeongki/0010](decisions/songjeongki/0010-self-host-vod.md)) **outbox**로 발행 신뢰성, 실패는 **DLQ**.
 
 ### 3-2. AI → Spring callback (HTTP, 서명)
-`{ eventId, eventType, jobId, lessonId, status, outputs }`. eventType 예: `LESSON_AI_READY`. Spring은 `eventId`로 중복 제거(멱등), 산출물을 ai schema에 두고 강사 게시 시 core로 반영.
+배치 결과는 `{ eventId, eventType, jobId, lessonId, status, outputs }`를 사용한다. eventType 예: `LESSON_AI_READY`. Spring은 `eventId`로 중복 제거(멱등), 산출물을 ai schema에 두고 강사 게시 시 core로 반영한다. PPTX ingestion의 MVP 결과 transport도 이 callback이며 RabbitMQ 결과 event는 후속 확장이다.
+
+라이브 Agent의 readiness·종료·실패도 동일한 서명 HTTP callback transport를 사용하되 payload는 `{ eventId, eventType: "LIVE_AGENT_STATUS", sessionId, jobId, state, error?, occurredAt }`로 구분한다. `state`는 `ROOM_CONNECTED|WAITING_INSTRUCTOR|MIC_SUBSCRIBED|STT_RUNNING|STOPPING|SUCCEEDED|FAILED`다. 시작 명령은 계속 §3-5의 LiveKit explicit dispatch가 담당한다. 정확한 endpoint와 서명 header는 구현 전에 fixture와 함께 고정한다.
 
 ### 3-3. AI → Spring 실시간 (Redis Streams, STT/자막)
-세션별 스트림. 메시지: `caption.partial|final|revised { sessionId|lessonId, segmentId, startMs, endMs, text, revision }` · `term` · `evidence` · `summary`. (라이브 STT 실시간 전달; 다시보기는 저장본 재생 — [decisions/songjeongki/0013](decisions/songjeongki/0013-unified-streaming-stt.md))
+라이브 자막은 고정 Stream `ai:captions:live`에 append-only 이벤트로 발행한다([canola ADR-0012](decisions/canola/0012-live-caption-delta-stream-contract.md)).
+
+- delta: `caption.delta { eventId, type, contractVersion, sessionId, sttSessionId, sequence, audioEndMs, delta }`
+- 종료: `caption.stream.completed { eventId, type, contractVersion, sessionId, lastSequence, audioEndMs, reason }`
+- `sessionId`는 한 번의 LiveClass 라이브 실행 ID이며 Stream entry의 라우팅·저장 기준이다.
+- `sequence`는 같은 `sessionId` 안에서 단조 증가한다. 공백과 문장부호도 유효한 `delta`다.
+- Java는 `spring-live`, Python 실시간 Q&A는 `ai-rag-live`라는 **서로 다른 consumer group**을 사용해 같은 entry를 각각 모두 소비한다. 같은 group의 consumer끼리는 entry를 나눠 처리한다.
+- Java가 live delta 원본을 저장한다. Python은 자막을 DB에 중복 저장하지 않는다.
+- Markdown 정제본은 2주차 재검토까지 이 확정 계약에서 제외한다. 실시간 `ai:captions:live`와 섞지 않는다.
+- Markdown 정제기의 room-bound single-flight 방식은 보류된 설계 후보다([canola ADR-0013](decisions/canola/0013-room-bound-single-flight-refiner.md)). 실행 위치·payload·저장 계약을 다시 채택하기 전에는 공유 런타임 계약으로 보지 않는다.
+- Stream retention은 MVP 실측 뒤 consumer progress·lag·안전 여유를 반영해 정한다. 고정 `MAXLEN ~ N`만으로 자르지 않으며 pending `XAUTOCLAIM`과 Redis 용량 경보는 MVP 후속 고려 사항이다.
 
 ### 3-4. FE ↔ Spring WebSocket
 - **자막 채널**(세션/강의별): caption 이벤트 push.
 - **채팅 채널**: `chat_message { lessonId, userId, sessionMs, text, alias }`.
 - 시간은 전부 **세션 상대 ms**.
+
+### 3-5. Spring → LiveKit → realtime-agent (명시 dispatch)
+
+라이브 시작의 업무 권위자는 Spring이다. Spring은 권한과 `sessionId ↔ lessonId ↔ roomName` 관계를 검증한 뒤 LiveKit AgentDispatchService에 명시 dispatch를 생성한다([canola ADR-0011](decisions/canola/0011-live-agent-dispatch-lifecycle.md)).
+
+- dispatch: `room=roomName`, `agentName=liveclass-realtime-stt`
+- decoded metadata: `{ contractVersion, sessionId, lessonId, instructorIdentity, correlationId }`
+- 송수신: Spring이 metadata 생성 → LiveKit가 opaque string으로 job에 전달 → Python이 `ctx.job.metadata`로 소비
+- 멱등성: Spring이 `sessionId + agentName`당 하나의 `dispatchId`만 영속화
+- Python 2차 방어: 앱 Redis의 `agent:session:{sessionId}` lease를 획득한 job만 자막 발행
+- 준비 상태: `CreateDispatch` 성공은 STT 준비 완료가 아니다. job running, room connected, mic subscribed, STT running을 구분
+- degraded: matching agent가 없거나 AI가 실패해도 영상·채팅·종료 경로는 유지
+
+라이브 종료도 Spring이 결정한다. Spring은 `POST /live-sessions/{id}/end` 처리에서 업무 상태를 `ENDING`으로 전이하고 Python에 입력 종료를 요청한다. Python은 남은 delta를 flush한 뒤 `caption.stream.completed`를 발행한다. Java가 `lastSequence`까지 저장·ACK한 것을 확인한 다음 Egress 종료와 LiveKit `DeleteRoom`을 수행하고, room 부재를 확인하면 `ENDED`로 전이한다. flush는 bounded timeout을 두며 timeout 시 누락 가능 범위를 기록하고 코어 종료는 계속한다. `room_finished`와 `egress_ended` webhook은 Spring의 확인·재조정용 보조 신호다.
 
 ## 4. 스키마 소유권 (공동수정 금지)
 - `core` = Spring 단독 쓰기, `ai` = Python 단독 쓰기. AI 후보(ai)→강사 게시→core read model. 상세: [ARCHITECTURE.md](ARCHITECTURE.md) 도메인 모델.
@@ -52,7 +78,7 @@
 |---|---|---|---|
 | CP0 | 인증·강좌·live_session | _미정_ | §2 |
 | CP1 | 라이브 미디어(LiveKit·채팅) | _미정_ | §2 라이브, §3-4 |
-| CP2 | 라이브 자막(STT) | _미정_ | §3-3 |
+| CP2 | 라이브 자막(STT) | _미정_ | §3-3, §3-5 |
 | CP3 | 용어·RAG | _미정_ | §2 AI, §3-1, §3-2 |
 | CP4 | 녹화·다시보기(Egress) | _미정_ | §2 다시보기, §3-1 |
 | CP5 | 퀴즈·따라잡기 | _미정_ | §2 |

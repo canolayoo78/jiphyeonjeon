@@ -90,6 +90,9 @@ sequenceDiagram
   participant RD as Redis Streams
   T->>SP: 수업 시작
   SP->>LK: 토큰 발급 + Egress(녹화) 시작
+  SP->>LK: CreateDispatch(room, agentName, metadata)
+  LK->>AG: available agent server에 room job 할당
+  AG->>LK: job 수락 + room 연결
   T->>LK: 오디오/영상 (WebRTC)
   S->>LK: 구독 (WebRTC)
   LK->>AG: 강사 오디오 (방당 1회)
@@ -97,8 +100,15 @@ sequenceDiagram
   AG->>RD: caption 스트림
   RD->>SP: consume → 영속 + WS
   SP-->>S: WS 자막 (지평선 뒤 교정+용어+근거)
+  T->>SP: 수업 종료
+  SP->>LK: Egress 종료 처리 + DeleteRoom
+  LK-->>AG: room disconnected
+  AG->>AG: STT buffer flush + 자원 정리
+  LK-->>SP: room_finished / egress_ended webhook(보조)
   Note over LK,SP: 격리 — AI 죽어도 영상·채팅 유지
 ```
+
+라이브 시작·종료의 업무 권위, agent 배정과 webhook 역할은 [canola ADR-0011](decisions/canola/0011-live-agent-dispatch-lifecycle.md)을 따른다. webhook은 상태 확인·재조정용이며 코어 종료의 유일한 조건이 아니다.
 
 ### 2) RAG 질문 (현재 강의 맥락)
 ```mermaid

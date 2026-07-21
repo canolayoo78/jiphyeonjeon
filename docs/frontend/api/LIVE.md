@@ -344,7 +344,7 @@ Cookie: session=...
 ```json
 {
   "eventId": "evt_01J...",
-  "type": "caption.final",
+  "type": "caption.delta",
   "sessionId": "ses_01J...",
   "occurredAt": "2026-08-01T10:02:00+09:00",
   "payload": {}
@@ -356,7 +356,7 @@ Cookie: session=...
 | 채널 | 수신 이벤트 |
 |---|---|
 | `/topic/live-sessions/{sessionId}/state` | `session.starting`, `session.live`, `session.ending`, `session.ended`, degraded 상태 |
-| `/topic/live-sessions/{sessionId}/captions` | `caption.partial`, `caption.final`, `caption.revised` |
+| `/topic/live-sessions/{sessionId}/captions` | `caption.delta`, `caption.stream.completed` |
 | `/topic/live-sessions/{sessionId}/chat` | `chat.message.created`, 삭제·제재 이벤트 |
 | `/topic/live-sessions/{sessionId}/presence` | 참가자 수·접속 요약 |
 
@@ -366,20 +366,18 @@ Cookie: session=...
 
 ```json
 {
-  "segmentId": "cap_01J...",
-  "lessonId": "les_01J...",
+  "eventId": "evt_01J...",
+  "type": "caption.delta",
   "sessionId": "ses_01J...",
-  "startMs": 118000,
-  "endMs": 121000,
-  "text": "Spring Security를 시작합니다.",
-  "revision": 2
+  "sequence": 42,
+  "audioEndMs": 121000,
+  "delta": "Spring Security를 시작합니다."
 }
 ```
 
-- `partial`: 같은 `segmentId`의 임시 텍스트 교체
-- `final`: 확정 구간 생성
-- `revised`: 더 높은 `revision`으로 기존 확정 구간 교체
-- 프론트는 낮거나 같은 revision의 중복 이벤트를 무시
+- `delta`는 모델이 새로 출력한 문자열이며 공백과 문장부호도 그대로 append한다.
+- 프론트는 `sessionId`별 `sequence` 순서로 이어 붙이고 이미 처리한 `eventId`의 중복을 무시한다.
+- `caption.stream.completed`는 `lastSequence`를 포함하며 더 이상 live delta가 없음을 알린다.
 
 ### 8.3 `CAPTION-01` 복구
 
@@ -387,7 +385,7 @@ Cookie: session=...
 GET /api/live-sessions/{sessionId}/captions?afterSessionMs=115000&limit=500
 ```
 
-WS 재연결 시 누락 구간을 복구한다. cursor 또는 `afterRevision` 방식이 더 안전한지는 백엔드 저장 모델과 협의한다.
+WS 재연결 시 Java 저장본에서 누락 구간을 복구한다. cursor 또는 `afterSequence` 방식이 더 안전한지는 백엔드 저장 모델과 협의한다.
 
 ## 9. 채팅
 
