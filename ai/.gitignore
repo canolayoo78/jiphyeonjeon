@@ -10,6 +10,7 @@ __pycache__/
 
 # 린트 캐시
 .ruff_cache/
+.pytest-tmp/
 
 # 패키징 산출물
 *.egg-info/
