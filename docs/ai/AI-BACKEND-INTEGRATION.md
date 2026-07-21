@@ -172,6 +172,14 @@ metadata를 decode한 형태는 다음과 같다.
 
 - Spring이 metadata의 송신자, Python 방별 job이 최종 수신자다. LiveKit는 내용을 해석하지 않고 전달한다.
 - Spring은 `sessionId + agentName`당 `dispatchId` 하나만 저장한다.
+- Spring은 DB unique constraint 또는 동등한 원자적 처리로 `sessionId + agentName` 중복
+  `CreateDispatch` 자체를 막는다. 이것이 중복 Agent 생성의 1차 방어다.
+- `sessionId`는 라이브 시작마다 Spring이 한 번 발급한 변경 불가능한 문자열 ID를 사용한다.
+  dispatch metadata에는 1~128자의 영문자·숫자와 `._:-`만 허용하며 숫자 JSON 값, 경로 문자,
+  앞뒤 공백을 보내지 않는다.
+- Python Redis lease는 이미 생성된 중복 job이 STT pipeline과 자막 발행을 동시에 실행하지 못하게
+  하는 2차 방어다. `agent:session:{sessionId}`를 job ID로 점유하고 heartbeat로 갱신하며,
+  소유권을 잃으면 해당 job을 실패 처리한다. lease는 dispatch 생성 멱등성을 대신하지 않는다.
 - `CreateDispatch` 성공은 mic 구독이나 STT 준비 완료를 의미하지 않는다.
 - matching agent가 없거나 AI가 실패해도 영상·채팅은 계속 제공한다.
 - LiveKit credential은 dispatch metadata에 넣지 않고 각 서버의 런타임 secret으로 관리한다.

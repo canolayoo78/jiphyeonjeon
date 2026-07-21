@@ -25,6 +25,7 @@ class Settings:
     stt_provider: str
     redis_url: str
     redis_stream_key: str
+    session_lease_ttl_seconds: int
     openai_api_key: str = field(default="", repr=False)
     openai_realtime_model: str = "gpt-realtime-whisper"
     openai_realtime_delay: str = "low"
@@ -41,6 +42,7 @@ class Settings:
             stt_provider=os.getenv("STT_ENGINE_PROVIDER", "stub"),
             redis_url=os.getenv("REDIS_URL", "redis://localhost:6379/0"),
             redis_stream_key=os.getenv("CAPTION_STREAM_KEY", "ai:captions:live"),
+            session_lease_ttl_seconds=int(os.getenv("SESSION_LEASE_TTL_SECONDS", "30")),
             openai_api_key=os.getenv("OPENAI_API_KEY", ""),
             openai_realtime_model=os.getenv(
                 "OPENAI_REALTIME_TRANSCRIPTION_MODEL", "gpt-realtime-whisper"
@@ -53,6 +55,8 @@ class Settings:
         )
 
     def validate_agent_server(self) -> None:
+        if self.session_lease_ttl_seconds < 3:
+            raise RuntimeError("SESSION_LEASE_TTL_SECONDS must be at least 3")
         missing = [
             name
             for name, value in (

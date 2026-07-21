@@ -1,9 +1,13 @@
 import json
+import re
 from dataclasses import dataclass
 
 
 class InvalidJobMetadataError(ValueError):
     pass
+
+
+_SESSION_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 
 
 @dataclass(frozen=True, slots=True)
@@ -39,10 +43,16 @@ class JobMetadata:
             )
         if not isinstance(value["lessonId"], int) or isinstance(value["lessonId"], bool):
             raise InvalidJobMetadataError("lessonId must be an integer")
+        if not isinstance(value["sessionId"], str) or not _SESSION_ID.fullmatch(
+            value["sessionId"]
+        ):
+            raise InvalidJobMetadataError(
+                "sessionId must be a 1-128 character safe identifier"
+            )
 
         return cls(
             contract_version=value["contractVersion"],
-            session_id=str(value["sessionId"]),
+            session_id=value["sessionId"],
             lesson_id=value["lessonId"],
             instructor_identity=str(value["instructorIdentity"]),
             correlation_id=str(value["correlationId"]),

@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 
 import pytest
 
 from app.captions.models import CaptionDelta, CaptionStreamCompleted
-from app.jobs.entrypoint import run_room_job
+from app.jobs.entrypoint import DuplicateSessionJobError, run_room_job
 from app.stt.engine import AudioChunk
 from app.stt.providers.stub import StubStreamingEngine
 
@@ -56,6 +57,12 @@ class FailingAudioSource(FakeAudioSource):
         raise ConnectionError("livekit unavailable")
 
 
+class FailingCloseAudioSource(FakeAudioSource):
+    async def close(self) -> None:
+        self.closed = True
+        raise RuntimeError("audio close failed")
+
+
 class RecordingPublisher:
     def __init__(self) -> None:
         self.deltas: list[CaptionDelta] = []
@@ -68,16 +75,47 @@ class RecordingPublisher:
         self.completed.append(event)
 
 
+class FakeSessionLease:
+    def __init__(self, *, acquired: bool = True) -> None:
+        self.acquired = acquired
+        self.released = False
+        self.lost = __import__("asyncio").Event()
+
+    async def acquire(self) -> bool:
+        return self.acquired
+
+    async def wait_lost(self) -> None:
+        await self.lost.wait()
+        raise RuntimeError("lease lost")
+
+    async def release(self) -> None:
+        self.released = True
+
+
+class BlockingFinishEngine(StubStreamingEngine):
+    def __init__(self) -> None:
+        super().__init__()
+        self.finish_started = asyncio.Event()
+        self.allow_finish = asyncio.Event()
+
+    async def finish(self) -> None:
+        self.finish_started.set()
+        await self.allow_finish.wait()
+        await super().finish()
+
+
 async def test_room_job_wires_metadata_audio_engine_and_caption_contract() -> None:
     context = FakeContext()
     source = FakeAudioSource()
     publisher = RecordingPublisher()
+    lease = FakeSessionLease()
 
     await run_room_job(
         context,
         StubStreamingEngine("조각"),
         publisher,
         audio_source_factory=lambda _context, _identity: source,
+        session_lease_factory=lambda _session_id, _owner_id: lease,
     )
 
     assert source.connected is True
@@ -86,6 +124,7 @@ async def test_room_job_wires_metadata_audio_engine_and_caption_contract() -> No
     assert [event.sequence for event in publisher.deltas] == [1, 2]
     assert publisher.completed[0].last_sequence == 2
     assert context.log_context_fields["session_id"] == "session-1"
+    assert lease.released is True
 
 
 async def test_room_job_closes_engine_and_source_when_livekit_connect_fails() -> None:
@@ -93,6 +132,7 @@ async def test_room_job_closes_engine_and_source_when_livekit_connect_fails() ->
     source = FailingAudioSource()
     engine = StubStreamingEngine()
     publisher = RecordingPublisher()
+    lease = FakeSessionLease()
 
     with pytest.raises(ConnectionError, match="livekit unavailable"):
         await run_room_job(
@@ -100,7 +140,88 @@ async def test_room_job_closes_engine_and_source_when_livekit_connect_fails() ->
             engine,
             publisher,
             audio_source_factory=lambda _context, _identity: source,
+            session_lease_factory=lambda _session_id, _owner_id: lease,
         )
 
     assert source.closed is True
     assert engine.started is False
+    assert lease.released is True
+
+
+async def test_duplicate_session_stops_before_audio_and_engine_start() -> None:
+    context = FakeContext()
+    source = FakeAudioSource()
+    engine = StubStreamingEngine()
+    lease = FakeSessionLease(acquired=False)
+
+    with pytest.raises(DuplicateSessionJobError, match="session-1"):
+        await run_room_job(
+            context,
+            engine,
+            RecordingPublisher(),
+            audio_source_factory=lambda _context, _identity: source,
+            session_lease_factory=lambda _session_id, _owner_id: lease,
+        )
+
+    assert source.connected is False
+    assert engine.started is False
+    assert lease.released is False
+
+
+async def test_lease_loss_during_finish_prevents_completion() -> None:
+    source = FakeAudioSource()
+    engine = BlockingFinishEngine()
+    publisher = RecordingPublisher()
+    lease = FakeSessionLease()
+    job = asyncio.create_task(
+        run_room_job(
+            FakeContext(),
+            engine,
+            publisher,
+            audio_source_factory=lambda _context, _identity: source,
+            session_lease_factory=lambda _session_id, _owner_id: lease,
+        )
+    )
+    await engine.finish_started.wait()
+
+    lease.lost.set()
+
+    with pytest.raises(RuntimeError, match="lease lost"):
+        await job
+    assert publisher.completed == []
+    assert source.closed is True
+    assert lease.released is True
+
+
+async def test_factory_failure_after_acquire_still_releases_lease() -> None:
+    lease = FakeSessionLease()
+
+    def fail_factory(_context: object, _identity: str) -> FakeAudioSource:
+        raise RuntimeError("source factory failed")
+
+    with pytest.raises(RuntimeError, match="source factory failed"):
+        await run_room_job(
+            FakeContext(),
+            StubStreamingEngine(),
+            RecordingPublisher(),
+            audio_source_factory=fail_factory,
+            session_lease_factory=lambda _session_id, _owner_id: lease,
+        )
+
+    assert lease.released is True
+
+
+async def test_source_close_failure_does_not_skip_lease_release() -> None:
+    source = FailingCloseAudioSource()
+    lease = FakeSessionLease()
+
+    with pytest.raises(RuntimeError, match="audio close failed"):
+        await run_room_job(
+            FakeContext(),
+            StubStreamingEngine(),
+            RecordingPublisher(),
+            audio_source_factory=lambda _context, _identity: source,
+            session_lease_factory=lambda _session_id, _owner_id: lease,
+        )
+
+    assert lease.released is True

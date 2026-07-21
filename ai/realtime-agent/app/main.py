@@ -2,6 +2,7 @@ from livekit.agents import AgentServer, JobContext, cli
 from redis.asyncio import Redis
 
 from app.adapters.redis_caption_publisher import RedisCaptionPublisher
+from app.adapters.redis_session_lease import RedisSessionLease
 from app.config import Settings, load_local_env
 from app.jobs.entrypoint import run_room_job
 from app.stt.providers.stub import StubStreamingEngine
@@ -38,7 +39,17 @@ async def entrypoint(context: JobContext) -> None:
     try:
         engine = build_engine_registry(settings).create(settings.stt_provider)
         publisher = RedisCaptionPublisher(redis, settings.redis_stream_key)
-        await run_room_job(context, engine, publisher)
+        await run_room_job(
+            context,
+            engine,
+            publisher,
+            session_lease_factory=lambda session_id, owner_id: RedisSessionLease(
+                redis,
+                session_id,
+                owner_id,
+                ttl_seconds=settings.session_lease_ttl_seconds,
+            ),
+        )
     finally:
         await redis.aclose()
 

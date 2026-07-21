@@ -79,6 +79,9 @@ class CaptionPipeline:
             )
             await self._publisher.publish_completed(completed)
             return completed
+        except BaseException:
+            await self._cancel_consumer()
+            raise
         finally:
             await self._engine.close()
             self._closed = True
@@ -86,11 +89,14 @@ class CaptionPipeline:
     async def abort(self) -> None:
         if self._closed:
             return
+        await self._cancel_consumer()
+        await self._engine.close()
+        self._closed = True
+
+    async def _cancel_consumer(self) -> None:
         if self._consumer_task is not None and not self._consumer_task.done():
             self._consumer_task.cancel()
             await asyncio.gather(self._consumer_task, return_exceptions=True)
-        await self._engine.close()
-        self._closed = True
 
     async def _consume_events(self) -> None:
         assert self._context is not None
