@@ -210,6 +210,86 @@ Egress 종료와 LiveKit `DeleteRoom`을 수행한다. bounded flush timeout을 
 
 ## 4. AI → Java
 
+### 4-0. 라이브 Agent 상태 callback
+
+Python은 LiveKit dispatch를 시작 명령으로 사용하고, 준비·실행·종료 결과만 다음 내부 endpoint로
+보고한다. 이 endpoint는 사용자 API가 아니며 Spring Security의 일반 사용자 세션/CSRF 대상이 아니다.
+Java endpoint가 배포되기 전 로컬 개발에서는 `SPRING_STATUS_CALLBACK_ENABLED=false`로 두고,
+양쪽 계약 테스트가 준비된 환경에서만 `true`로 활성화한다. 운영에서는 활성화가 필수다.
+
+```http
+POST /internal/v1/ai/live-agent-status
+Content-Type: application/json
+Idempotency-Key: <eventId>
+X-Correlation-Id: <dispatch metadata correlationId>
+X-LiveClass-Timestamp: <epoch seconds>
+X-LiveClass-Signature: v1=<hex HMAC-SHA256>
+```
+
+```json
+{
+  "eventId": "status-event-uuid",
+  "eventType": "LIVE_AGENT_STATUS",
+  "sessionId": "session-uuid",
+  "jobId": "livekit-agent-job-id",
+  "state": "STT_RUNNING",
+  "occurredAt": "2026-07-21T15:00:00.000Z"
+}
+```
+
+실패 payload만 `error`를 포함한다.
+
+```json
+{
+  "eventId": "status-event-uuid",
+  "eventType": "LIVE_AGENT_STATUS",
+  "sessionId": "session-uuid",
+  "jobId": "livekit-agent-job-id",
+  "state": "FAILED",
+  "occurredAt": "2026-07-21T15:00:01.000Z",
+  "error": {
+    "code": "AUDIO_SOURCE_FAILED",
+    "message": "instructor audio stream failed",
+    "retryable": true
+  }
+}
+```
+
+| 상태 | Python의 전이 증거 | Spring 권장 처리 |
+|---|---|---|
+| `ROOM_CONNECTED` | agent가 할당 room 연결을 완료 | job ID와 연결 시각 저장 |
+| `WAITING_INSTRUCTOR` | room 연결 후 강사 microphone frame을 기다림 | 영상 강의는 유지하고 AI 준비 중 표시 가능 |
+| `MIC_SUBSCRIBED` | 선택한 강사 microphone의 첫 frame 수신 | 강사 identity/track 선택 성공 기록 |
+| `STT_RUNNING` | engine 시작 후 첫 frame 처리 진입 | AI 자막 상태를 실행 중으로 전이 |
+| `STOPPING` | 신규 audio가 끝나고 engine flush 직전 | 종료 중 상태로 전이하되 room/Egress를 즉시 삭제하지 않음 |
+| `SUCCEEDED` | flush, `EngineCompleted`, `caption.stream.completed` 발행 성공 | 마지막 sequence 소비 확인 절차 진행 |
+| `FAILED` | audio, provider, Redis lease, callback 등 치명 실패 | AI만 실패 처리하고 영상·채팅·Spring 종료 경로는 유지 |
+
+Python은 `ROOM_CONNECTED → WAITING_INSTRUCTOR → MIC_SUBSCRIBED → STT_RUNNING → STOPPING →
+SUCCEEDED` 순서로 보고한다. 첫 frame 전 실패처럼 중간 상태를 달성하지 못하면 해당 상태는 생략하고
+`FAILED`로 끝난다. 중복 job이 Redis lease 획득에 실패하면 `DUPLICATE_SESSION`으로 보고한다.
+Spring은 callback의 `jobId`가 현재 owner job과 다른 경우 정상 owner 상태를 변경하지 않는다.
+
+서명 원문은 `X-LiveClass-Timestamp + "." + raw UTF-8 request body`다. 양쪽의
+`AI_CALLBACK_SECRET`으로 HMAC-SHA256을 계산해 lowercase hex로 만들고 `v1=`을 붙인다.
+Spring 구현은 다음을 모두 수행해야 한다.
+
+1. raw body를 보존한 상태에서 서명을 먼저 검증하고 constant-time 비교를 사용한다.
+2. 서버 현재 시각과 timestamp 차이가 5분을 넘으면 replay로 거부한다.
+3. `eventId`/`Idempotency-Key` 일치를 확인하고 event ID unique constraint로 중복 callback을 2xx 처리한다.
+4. `sessionId`에 연결된 현재 dispatch의 `jobId`와 비교한다. 과거 job callback은 감사 로그만 남기고 현재 상태를 되돌리지 않는다.
+5. 허용된 상태 전이만 반영한다. 같은 `jobId`에서 먼저 저장된 `SUCCEEDED` 또는 `FAILED`가 승자다. 응답 유실로 Python이 반대 terminal callback을 보내더라도 상태를 뒤집지 않고 감사 로그만 남긴다.
+6. 응답은 저장까지 완료한 뒤 `204 No Content`, 검증 실패는 `401`, payload 오류는 `400`, 알 수 없는 session은 `404`를 사용한다.
+7. callback 실패가 영상·채팅을 중단시키지 않도록 live session의 미디어 상태와 AI 상태를 분리한다.
+
+MVP Python은 callback을 한 번 직접 호출하고 HTTP 오류를 job 실패로 전파한다. 자동 재시도와 durable
+outbox는 후속 발전 방향이다. 따라서 Java 배포 전에 endpoint, secret 주입, 방화벽/DNS 연결과 위
+상태 전이 테스트를 양쪽 fixture로 확인해야 한다.
+
+`SUCCEEDED`는 자막 flush와 `caption.stream.completed` 발행이 끝났다는 업무 상태다. 그 뒤 listener,
+HTTP client 또는 lease 해제 cleanup이 실패해 Python job이 비정상 종료되더라도 이미 저장된
+`SUCCEEDED`를 `FAILED`로 되돌리지 않는다. cleanup 오류는 운영 로그와 metric으로 별도 추적한다.
+
 ### 4-1. 챗봇 SSE
 
 Java는 Python 응답 전체를 기다리지 않고 각 이벤트를 FE로 즉시 전달한다.

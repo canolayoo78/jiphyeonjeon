@@ -8,6 +8,7 @@ import pytest
 
 from app.captions.models import CaptionDelta, CaptionStreamCompleted
 from app.jobs.entrypoint import DuplicateSessionJobError, run_room_job
+from app.jobs.lifecycle import LiveAgentError, LiveAgentState
 from app.stt.engine import AudioChunk
 from app.stt.providers.stub import StubStreamingEngine
 
@@ -78,10 +79,12 @@ class RecordingPublisher:
 class FakeSessionLease:
     def __init__(self, *, acquired: bool = True) -> None:
         self.acquired = acquired
+        self.acquire_called = False
         self.released = False
         self.lost = __import__("asyncio").Event()
 
     async def acquire(self) -> bool:
+        self.acquire_called = True
         return self.acquired
 
     async def wait_lost(self) -> None:
@@ -90,6 +93,33 @@ class FakeSessionLease:
 
     async def release(self) -> None:
         self.released = True
+
+
+class FakeLifecycleReporter:
+    def __init__(self) -> None:
+        self.events: list[tuple[LiveAgentState, LiveAgentError | None]] = []
+        self.closed = False
+
+    async def report(
+        self, state: LiveAgentState, error: LiveAgentError | None = None
+    ) -> None:
+        self.events.append((state, error))
+
+    async def close(self) -> None:
+        self.closed = True
+
+
+class AmbiguousSuccessReporter(FakeLifecycleReporter):
+    async def report(
+        self, state: LiveAgentState, error: LiveAgentError | None = None
+    ) -> None:
+        await super().report(state, error)
+        if state == "SUCCEEDED":
+            raise TimeoutError("success response was lost")
+
+
+def reporter_factory(reporter: FakeLifecycleReporter):
+    return lambda _metadata, _job_id: reporter
 
 
 class BlockingFinishEngine(StubStreamingEngine):
@@ -109,6 +139,7 @@ async def test_room_job_wires_metadata_audio_engine_and_caption_contract() -> No
     source = FakeAudioSource()
     publisher = RecordingPublisher()
     lease = FakeSessionLease()
+    reporter = FakeLifecycleReporter()
 
     await run_room_job(
         context,
@@ -116,6 +147,7 @@ async def test_room_job_wires_metadata_audio_engine_and_caption_contract() -> No
         publisher,
         audio_source_factory=lambda _context, _identity: source,
         session_lease_factory=lambda _session_id, _owner_id: lease,
+        lifecycle_reporter_factory=reporter_factory(reporter),
     )
 
     assert source.connected is True
@@ -125,6 +157,15 @@ async def test_room_job_wires_metadata_audio_engine_and_caption_contract() -> No
     assert publisher.completed[0].last_sequence == 2
     assert context.log_context_fields["session_id"] == "session-1"
     assert lease.released is True
+    assert [state for state, _error in reporter.events] == [
+        "ROOM_CONNECTED",
+        "WAITING_INSTRUCTOR",
+        "MIC_SUBSCRIBED",
+        "STT_RUNNING",
+        "STOPPING",
+        "SUCCEEDED",
+    ]
+    assert reporter.closed is True
 
 
 async def test_room_job_closes_engine_and_source_when_livekit_connect_fails() -> None:
@@ -133,6 +174,7 @@ async def test_room_job_closes_engine_and_source_when_livekit_connect_fails() ->
     engine = StubStreamingEngine()
     publisher = RecordingPublisher()
     lease = FakeSessionLease()
+    reporter = FakeLifecycleReporter()
 
     with pytest.raises(ConnectionError, match="livekit unavailable"):
         await run_room_job(
@@ -141,11 +183,14 @@ async def test_room_job_closes_engine_and_source_when_livekit_connect_fails() ->
             publisher,
             audio_source_factory=lambda _context, _identity: source,
             session_lease_factory=lambda _session_id, _owner_id: lease,
+            lifecycle_reporter_factory=reporter_factory(reporter),
         )
 
     assert source.closed is True
     assert engine.started is False
     assert lease.released is True
+    assert reporter.events[-1][0] == "FAILED"
+    assert reporter.closed is True
 
 
 async def test_duplicate_session_stops_before_audio_and_engine_start() -> None:
@@ -153,6 +198,7 @@ async def test_duplicate_session_stops_before_audio_and_engine_start() -> None:
     source = FakeAudioSource()
     engine = StubStreamingEngine()
     lease = FakeSessionLease(acquired=False)
+    reporter = FakeLifecycleReporter()
 
     with pytest.raises(DuplicateSessionJobError, match="session-1"):
         await run_room_job(
@@ -161,11 +207,16 @@ async def test_duplicate_session_stops_before_audio_and_engine_start() -> None:
             RecordingPublisher(),
             audio_source_factory=lambda _context, _identity: source,
             session_lease_factory=lambda _session_id, _owner_id: lease,
+            lifecycle_reporter_factory=reporter_factory(reporter),
         )
 
     assert source.connected is False
     assert engine.started is False
     assert lease.released is False
+    assert reporter.events[-1][0] == "FAILED"
+    assert reporter.events[-1][1] is not None
+    assert reporter.events[-1][1].code == "DUPLICATE_SESSION"
+    assert reporter.closed is True
 
 
 async def test_lease_loss_during_finish_prevents_completion() -> None:
@@ -173,6 +224,7 @@ async def test_lease_loss_during_finish_prevents_completion() -> None:
     engine = BlockingFinishEngine()
     publisher = RecordingPublisher()
     lease = FakeSessionLease()
+    reporter = FakeLifecycleReporter()
     job = asyncio.create_task(
         run_room_job(
             FakeContext(),
@@ -180,6 +232,7 @@ async def test_lease_loss_during_finish_prevents_completion() -> None:
             publisher,
             audio_source_factory=lambda _context, _identity: source,
             session_lease_factory=lambda _session_id, _owner_id: lease,
+            lifecycle_reporter_factory=reporter_factory(reporter),
         )
     )
     await engine.finish_started.wait()
@@ -191,10 +244,13 @@ async def test_lease_loss_during_finish_prevents_completion() -> None:
     assert publisher.completed == []
     assert source.closed is True
     assert lease.released is True
+    assert reporter.events[-1][0] == "FAILED"
+    assert all(state != "SUCCEEDED" for state, _error in reporter.events)
 
 
 async def test_factory_failure_after_acquire_still_releases_lease() -> None:
     lease = FakeSessionLease()
+    reporter = FakeLifecycleReporter()
 
     def fail_factory(_context: object, _identity: str) -> FakeAudioSource:
         raise RuntimeError("source factory failed")
@@ -206,14 +262,37 @@ async def test_factory_failure_after_acquire_still_releases_lease() -> None:
             RecordingPublisher(),
             audio_source_factory=fail_factory,
             session_lease_factory=lambda _session_id, _owner_id: lease,
+            lifecycle_reporter_factory=reporter_factory(reporter),
         )
 
     assert lease.released is True
+    assert reporter.closed is True
+
+
+async def test_reporter_factory_failure_happens_before_lease_acquire() -> None:
+    lease = FakeSessionLease()
+
+    def fail_reporter_factory(_metadata: object, _job_id: str) -> FakeLifecycleReporter:
+        raise RuntimeError("reporter factory failed")
+
+    with pytest.raises(RuntimeError, match="reporter factory failed"):
+        await run_room_job(
+            FakeContext(),
+            StubStreamingEngine(),
+            RecordingPublisher(),
+            audio_source_factory=lambda _context, _identity: FakeAudioSource(),
+            session_lease_factory=lambda _session_id, _owner_id: lease,
+            lifecycle_reporter_factory=fail_reporter_factory,
+        )
+
+    assert lease.acquire_called is False
+    assert lease.released is False
 
 
 async def test_source_close_failure_does_not_skip_lease_release() -> None:
     source = FailingCloseAudioSource()
     lease = FakeSessionLease()
+    reporter = FakeLifecycleReporter()
 
     with pytest.raises(RuntimeError, match="audio close failed"):
         await run_room_job(
@@ -222,6 +301,27 @@ async def test_source_close_failure_does_not_skip_lease_release() -> None:
             RecordingPublisher(),
             audio_source_factory=lambda _context, _identity: source,
             session_lease_factory=lambda _session_id, _owner_id: lease,
+            lifecycle_reporter_factory=reporter_factory(reporter),
         )
 
     assert lease.released is True
+    assert reporter.closed is True
+
+
+async def test_ambiguous_success_delivery_reports_failure_for_first_terminal_wins() -> None:
+    reporter = AmbiguousSuccessReporter()
+
+    with pytest.raises(TimeoutError, match="success response was lost"):
+        await run_room_job(
+            FakeContext(),
+            StubStreamingEngine(),
+            RecordingPublisher(),
+            audio_source_factory=lambda _context, _identity: FakeAudioSource(),
+            session_lease_factory=lambda _session_id, _owner_id: FakeSessionLease(),
+            lifecycle_reporter_factory=reporter_factory(reporter),
+        )
+
+    terminal_states = [
+        state for state, _error in reporter.events if state in {"SUCCEEDED", "FAILED"}
+    ]
+    assert terminal_states == ["SUCCEEDED", "FAILED"]

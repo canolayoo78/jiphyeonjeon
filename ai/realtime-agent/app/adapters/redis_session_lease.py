@@ -4,6 +4,8 @@ import asyncio
 
 from redis.asyncio import Redis
 
+from app.jobs.lifecycle import LifecycleFailure
+
 _RENEW_IF_OWNER = """
 if redis.call('GET', KEYS[1]) == ARGV[1] then
   return redis.call('EXPIRE', KEYS[1], ARGV[2])
@@ -19,8 +21,10 @@ return 0
 """
 
 
-class SessionLeaseLostError(RuntimeError):
-    pass
+class SessionLeaseLostError(LifecycleFailure):
+    error_code = "SESSION_LEASE_LOST"
+    public_message = "session lease ownership was lost"
+    retryable = True
 
 
 class RedisSessionLease:

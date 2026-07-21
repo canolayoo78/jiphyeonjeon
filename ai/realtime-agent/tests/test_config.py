@@ -48,3 +48,44 @@ def test_rejects_missing_livekit_server_credentials(monkeypatch) -> None:
 
     with pytest.raises(RuntimeError, match="LIVEKIT_API_KEY, LIVEKIT_API_SECRET"):
         settings.validate_agent_server()
+
+
+def test_callback_credentials_are_required_only_when_enabled(monkeypatch) -> None:
+    import pytest
+
+    monkeypatch.setenv("LIVEKIT_URL", "wss://livekit.example")
+    monkeypatch.setenv("LIVEKIT_API_KEY", "key")
+    monkeypatch.setenv("LIVEKIT_API_SECRET", "secret")
+    monkeypatch.setenv("SPRING_STATUS_CALLBACK_ENABLED", "false")
+    monkeypatch.delenv("SPRING_STATUS_CALLBACK_URL", raising=False)
+    monkeypatch.delenv("AI_CALLBACK_SECRET", raising=False)
+    Settings.from_env().validate_agent_server()
+
+    monkeypatch.setenv("SPRING_STATUS_CALLBACK_ENABLED", "true")
+    with pytest.raises(RuntimeError, match="SPRING_STATUS_CALLBACK_URL, AI_CALLBACK_SECRET"):
+        Settings.from_env().validate_agent_server()
+
+
+def test_rejects_callback_flag_typo(monkeypatch) -> None:
+    import pytest
+
+    monkeypatch.setenv("SPRING_STATUS_CALLBACK_ENABLED", "treu")
+    with pytest.raises(ValueError, match="must be true or false"):
+        Settings.from_env()
+
+
+def test_rejects_short_callback_secret_when_enabled(monkeypatch) -> None:
+    import pytest
+
+    monkeypatch.setenv("LIVEKIT_URL", "wss://livekit.example")
+    monkeypatch.setenv("LIVEKIT_API_KEY", "key")
+    monkeypatch.setenv("LIVEKIT_API_SECRET", "secret")
+    monkeypatch.setenv("SPRING_STATUS_CALLBACK_ENABLED", "true")
+    monkeypatch.setenv(
+        "SPRING_STATUS_CALLBACK_URL",
+        "http://backend:8080/internal/v1/ai/live-agent-status",
+    )
+    monkeypatch.setenv("AI_CALLBACK_SECRET", "too-short")
+
+    with pytest.raises(RuntimeError, match="at least 32 bytes"):
+        Settings.from_env().validate_agent_server()

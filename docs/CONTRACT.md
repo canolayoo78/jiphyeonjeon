@@ -36,7 +36,17 @@
 ### 3-2. AI → Spring callback (HTTP, 서명)
 배치 결과는 `{ eventId, eventType, jobId, lessonId, status, outputs }`를 사용한다. eventType 예: `LESSON_AI_READY`. Spring은 `eventId`로 중복 제거(멱등), 산출물을 ai schema에 두고 강사 게시 시 core로 반영한다. PPTX ingestion의 MVP 결과 transport도 이 callback이며 RabbitMQ 결과 event는 후속 확장이다.
 
-라이브 Agent의 readiness·종료·실패도 동일한 서명 HTTP callback transport를 사용하되 payload는 `{ eventId, eventType: "LIVE_AGENT_STATUS", sessionId, jobId, state, error?, occurredAt }`로 구분한다. `state`는 `ROOM_CONNECTED|WAITING_INSTRUCTOR|MIC_SUBSCRIBED|STT_RUNNING|STOPPING|SUCCEEDED|FAILED`다. 시작 명령은 계속 §3-5의 LiveKit explicit dispatch가 담당한다. 정확한 endpoint와 서명 header는 구현 전에 fixture와 함께 고정한다.
+라이브 Agent의 readiness·종료·실패도 동일한 서명 HTTP callback transport를 사용한다.
+
+- endpoint: `POST /internal/v1/ai/live-agent-status`
+- payload: `{ eventId, eventType: "LIVE_AGENT_STATUS", sessionId, jobId, state, occurredAt, error? }`
+- `state`: `ROOM_CONNECTED|WAITING_INSTRUCTOR|MIC_SUBSCRIBED|STT_RUNNING|STOPPING|SUCCEEDED|FAILED`
+- `error`: 실패일 때만 `{ code, message, retryable }`
+- headers: `Idempotency-Key=<eventId>`, `X-Correlation-Id`, `X-LiveClass-Timestamp=<epochSeconds>`, `X-LiveClass-Signature=v1=<hexHmacSha256>`
+- 서명 원문: UTF-8 bytes의 `timestamp + "." + rawRequestBody`, 공유 secret은 `AI_CALLBACK_SECRET`
+
+Spring은 timestamp 허용 오차를 5분으로 제한하고 constant-time signature 비교 후 `eventId`를 멱등 처리한다. 시작 명령은 계속 §3-5의 LiveKit explicit dispatch가 담당한다.
+같은 `jobId`에서 서로 다른 terminal callback이 도착하면 Spring이 먼저 저장한 `SUCCEEDED` 또는 `FAILED`가 최종 상태다. 이후 반대 terminal event는 감사 로그와 event 멱등 기록만 남기고 상태를 뒤집지 않는다.
 
 ### 3-3. AI → Spring 실시간 (Redis Streams, STT/자막)
 라이브 자막은 고정 Stream `ai:captions:live`에 append-only 이벤트로 발행한다([canola ADR-0012](decisions/canola/0012-live-caption-delta-stream-contract.md)).

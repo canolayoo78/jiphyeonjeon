@@ -7,6 +7,7 @@ from typing import Any, Protocol, TypeVar
 
 from app.captions.pipeline import CaptionPipeline, CaptionPublisher
 from app.jobs.metadata import JobMetadata
+from app.jobs.lifecycle import LifecycleFailure, LifecycleReporter, classify_failure
 from app.livekit.audio_source import LiveKitInstructorAudioSource
 from app.stt.engine import SttStreamContext, StreamingSttEngine
 
@@ -31,10 +32,13 @@ class SessionLease(Protocol):
 
 
 SessionLeaseFactory = Callable[[str, str], SessionLease]
+LifecycleReporterFactory = Callable[[JobMetadata, str], LifecycleReporter]
 
 
-class DuplicateSessionJobError(RuntimeError):
-    pass
+class DuplicateSessionJobError(LifecycleFailure):
+    error_code = "DUPLICATE_SESSION"
+    public_message = "another realtime-agent job already owns this session"
+    retryable = False
 
 
 _T = TypeVar("_T")
@@ -47,6 +51,7 @@ async def run_room_job(
     *,
     audio_source_factory: AudioSourceFactory = LiveKitInstructorAudioSource,
     session_lease_factory: SessionLeaseFactory,
+    lifecycle_reporter_factory: LifecycleReporterFactory,
 ) -> None:
     metadata = JobMetadata.parse(context.job.metadata)
     room_name = context.job.room.name
@@ -64,19 +69,26 @@ async def run_room_job(
         "correlation_id": metadata.correlation_id,
     }
     lease = session_lease_factory(metadata.session_id, context.job.id)
-    if not await lease.acquire():
-        raise DuplicateSessionJobError(
-            f"active realtime-agent already owns session: {metadata.session_id}"
-        )
-
+    reporter: LifecycleReporter | None = None
     source: AudioSource | None = None
     pipeline: CaptionPipeline | None = None
-    lease_task = asyncio.create_task(lease.wait_lost())
+    lease_task: asyncio.Task[None] | None = None
+    lease_acquired = False
     failure: BaseException | None = None
     failure_traceback = None
     try:
+        reporter = lifecycle_reporter_factory(metadata, context.job.id)
+        lease_acquired = await lease.acquire()
+        if not lease_acquired:
+            raise DuplicateSessionJobError(
+                f"active realtime-agent already owns session: {metadata.session_id}"
+            )
+        lease_task = asyncio.create_task(lease.wait_lost())
         source = audio_source_factory(context, metadata.instructor_identity)
         pipeline = CaptionPipeline(engine, publisher)
+        await _while_lease_held(source.connect(), lease_task)
+        await _while_lease_held(reporter.report("ROOM_CONNECTED"), lease_task)
+        await _while_lease_held(reporter.report("WAITING_INSTRUCTOR"), lease_task)
         await _while_lease_held(
             pipeline.start(
                 SttStreamContext(
@@ -86,19 +98,31 @@ async def run_room_job(
             ),
             lease_task,
         )
-        await _while_lease_held(source.connect(), lease_task)
-        await _while_lease_held(_consume_audio(source, pipeline), lease_task)
+        await _while_lease_held(
+            _consume_audio(source, pipeline, reporter), lease_task
+        )
+        await _while_lease_held(reporter.report("STOPPING"), lease_task)
         await _while_lease_held(pipeline.finish(), lease_task)
+        await _while_lease_held(reporter.report("SUCCEEDED"), lease_task)
     except BaseException as exc:
         failure = exc
         failure_traceback = exc.__traceback__
         if pipeline is not None:
             await asyncio.gather(pipeline.abort(), return_exceptions=True)
+        if reporter is not None:
+            await asyncio.gather(
+                reporter.report("FAILED", classify_failure(exc)), return_exceptions=True
+            )
     finally:
-        if not lease_task.done():
+        if lease_task is not None and not lease_task.done():
             lease_task.cancel()
-        await asyncio.gather(lease_task, return_exceptions=True)
-        cleanup = [lease.release()]
+        if lease_task is not None:
+            await asyncio.gather(lease_task, return_exceptions=True)
+        cleanup = []
+        if lease_acquired:
+            cleanup.append(lease.release())
+        if reporter is not None:
+            cleanup.append(reporter.close())
         if source is not None:
             cleanup.append(source.close())
         cleanup_results = await asyncio.gather(*cleanup, return_exceptions=True)
@@ -129,6 +153,15 @@ async def _while_lease_held(
     return result
 
 
-async def _consume_audio(source: AudioSource, pipeline: CaptionPipeline) -> None:
+async def _consume_audio(
+    source: AudioSource,
+    pipeline: CaptionPipeline,
+    reporter: LifecycleReporter,
+) -> None:
+    first_chunk = True
     async for chunk in source.chunks():
+        if first_chunk:
+            await reporter.report("MIC_SUBSCRIBED")
+            await reporter.report("STT_RUNNING")
+            first_chunk = False
         await pipeline.push_audio(chunk)

@@ -9,13 +9,18 @@ from livekit import rtc
 from livekit.agents import AutoSubscribe, JobContext
 
 from app.livekit.subscription import TrackDescriptor, apply_selective_subscription
+from app.jobs.lifecycle import LifecycleFailure
 from app.stt.engine import AudioChunk
 
 _CLOSED = object()
 
 
-class AudioSourceError(RuntimeError):
+class AudioSourceError(LifecycleFailure):
     """Raised when a selected LiveKit microphone stream fails."""
+
+    error_code = "AUDIO_SOURCE_FAILED"
+    public_message = "instructor audio stream failed"
+    retryable = True
 
 
 @dataclass(frozen=True, slots=True)
