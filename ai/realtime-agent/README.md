@@ -47,6 +47,50 @@ Redis가 아니라 루트
 
 Spring은 같은 `STT_AGENT_NAME`으로 explicit dispatch하고 ADR-0011 metadata를 전달해야 한다.
 
+## 기존 LiveKit 방 조회
+
+`ai/.env`의 `LIVEKIT_URL`과 기발급 참가자 `LIVEKIT_TOKEN`으로 기존 방에 읽기 전용으로
+접속하여 방 이름, 참가자 identity, microphone publication을 확인할 수 있다. 토큰 원문은
+출력하지 않으며 조회 후 즉시 연결을 종료한다.
+
+```powershell
+uv run python scripts/probe_livekit_room.py
+```
+
+이 토큰은 방 조회용이며 agent dispatch 생성 권한을 대신하지 않는다.
+
+조회 결과의 room과 unmuted microphone participant identity를 사용해 기존 방에만 수동
+dispatch를 생성할 수 있다. 이 명령은 방과 microphone을 먼저 검증하므로 room 오타로 새 방을
+생성하지 않는다. 동일 metadata의 dispatch가 있으면 새로 만들지 않고 재사용한다.
+
+```powershell
+uv run python scripts/dispatch_existing_room.py `
+  --room stt-test `
+  --instructor av-bot `
+  --session-id manual-stt-1 `
+  --lesson-id 1 `
+  --correlation-id manual-stt-1
+```
+
+수동 dispatch는 로컬 검증 전용이다. 운영 시작 권위와 멱등성은 Spring이 소유한다.
+
+## 실시간 자막 Stream 모니터링
+
+기존 entry를 처음부터 재생하고 이후 entry를 계속 따라간다. 기본 출력은 `delta`를 그대로 이어 붙인
+누적 자막이며 `Ctrl+C`로 종료한다.
+
+```powershell
+uv run python scripts/monitor_caption_stream.py --session-id manual-stt-1
+```
+
+Redis field 전체를 JSON Lines로 보려면 `--raw`를 사용한다.
+
+```powershell
+uv run python scripts/monitor_caption_stream.py --session-id manual-stt-1 --raw
+```
+
+`--from-id 0-0`은 전체 재생(기본값), `--from-id $`는 실행 이후 신규 entry만 표시한다.
+
 ## STT provider 전환
 
 `ai/.env`의 `STT_ENGINE_PROVIDER`만 바꿔 동일한 LiveKit/Redis 경로에서 실행한다.
