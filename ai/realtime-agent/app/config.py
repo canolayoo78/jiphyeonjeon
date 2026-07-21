@@ -5,16 +5,15 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 PROJECT_DIR = Path(__file__).resolve().parents[1]
-DEFAULT_ENV_FILES = (PROJECT_DIR / ".env", PROJECT_DIR.parent / ".env")
+DEFAULT_ENV_FILE = PROJECT_DIR.parent / ".env"
 
 
-def load_local_env(paths: tuple[Path, ...] = DEFAULT_ENV_FILES) -> Path | None:
-    """Load the first local env file without overriding deployment environment variables."""
-    for path in paths:
-        if path.is_file():
-            load_dotenv(path, override=False)
-            return path
-    return None
+def load_local_env(path: Path = DEFAULT_ENV_FILE) -> Path | None:
+    """Load the AI-local SSOT without overriding deployment environment variables."""
+    if not path.is_file():
+        return None
+    load_dotenv(path, override=False)
+    return path
 
 
 @dataclass(frozen=True, slots=True)
