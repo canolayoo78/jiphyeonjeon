@@ -51,7 +51,7 @@ npm run install:all             # 루트(concurrently) + frontend
 | PostgreSQL + pgvector | 5432 | DB (`liveclass`) |
 | Redis | 6379 | 세션·캐시 |
 
-> 미디어(LiveKit/Egress)는 별도 원격 호스트 — [infra/livekit/README.md](./infra/livekit/README.md).
+> 운영 배포는 **EC2(Spring·LiveKit/Egress·Redis)** + **GPU 서버(realtime-agent STT만)** 구조다. GPU agent는 EC2 LiveKit과 앱 Redis에 연결한다. 미디어 셋업은 [infra/livekit/README.md](./infra/livekit/README.md), 결정 근거는 [ADR-0020](./docs/decisions/canola/0020-stt-only-gpu-node.md)을 참고한다.
 
 ## 5. 스모크 확인 (백엔드)
 ```bash

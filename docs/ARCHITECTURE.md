@@ -23,7 +23,8 @@
 | 미디어 | **LiveKit self-host(SFU) + Egress(녹화→HLS) + MinIO + nginx** | [0004](decisions/songjeongki/0004-media-livekit-selfhost.md)·[0010](decisions/songjeongki/0010-self-host-vod.md) |
 | LLM | 외부 API → model gateway(추후 로컬) | — |
 
-- 배포: 모듈러 모놀리스(Spring 단일 배포) + 폴리글랏 모노레포. FE dev 8083 / Spring 8080.
+- 배포: **EC2 애플리케이션/미디어 노드**(Spring·LiveKit/Egress·Redis) + **별도 GPU 노드**(`realtime-agent` STT만). GPU 노드는 EC2의 LiveKit에 agent로 등록·room 오디오를 구독하고, EC2 Redis Streams에 자막을 발행한다. 근거: [canola ADR-0020](decisions/canola/0020-stt-only-gpu-node.md).
+- `ai-api`·`ai-worker`는 CP3 착수 전까지 GPU 서버에 올리지 않는다. FE dev 8083 / Spring 8080.
 
 ## 핵심 원칙 (플레인 분리)
 1. **React는 Spring으로만** 업무·AI 요청. Python AI는 외부 비노출(권한·정책·비용을 Spring이 검증).
@@ -38,24 +39,23 @@
 ```mermaid
 flowchart LR
   FE["React (TS)<br/>LiveKit client · HLS.js(다시보기) · SSE/WS"]
-  subgraph CTRL["컨트롤/데이터 (Spring Boot, Java 21)"]
+  subgraph EC2["EC2 애플리케이션·미디어 노드"]
     SP["core-api<br/>인증·강좌·수강·퀴즈·채팅·정책<br/>LiveKit 토큰·Egress 제어·AI 게이트웨이·outbox"]
     PG[("PostgreSQL + pgvector<br/>core / ai 스키마")]
     RD[("Redis<br/>cache·session·STT/라이브 Streams")]
     MQ[["RabbitMQ<br/>ingestion 배치(chunk·embed·후보)"]]
-  end
-  subgraph AI["Intelligence (Python)"]
-    AG["realtime-agent<br/>라이브 STT"]
-    API["ai-api (FastAPI)<br/>RAG SSE·용어 설명"]
-    WK["ai-worker<br/>PPTX·chunk·embed·후보·2-pass"]
-    GW["model gateway → LLM/STT/embed"]
-  end
-  subgraph MEDIA["미디어 (LiveKit)"]
     LK["LiveKit SFU (라이브)"]
     EG["Egress (녹화→HLS)"]
     OBJ[("MinIO")]
     NGX["nginx (HLS 서빙·재생토큰 게이트)"]
+    API["ai-api (CP3 이후)"]
+    WK["ai-worker (CP3 이후)"]
   end
+  subgraph GPU["GPU 서버 — STT 전용"]
+    AG["realtime-agent<br/>LiveKit agent + VAD + STT"]
+    MODEL["로컬 STT 모델/runtime"]
+  end
+  GW["외부 model gateway<br/>(LLM/embed, CP3 이후)"]
 
   FE -- "REST/SSE/WS" --> SP
   FE -- "WebRTC (라이브)" --> LK
@@ -66,8 +66,11 @@ flowchart LR
   SP -- "잡 발행" --> MQ
   SP -- "internal(권한·정책)" --> API
   MQ --> WK
-  LK -- "강사 오디오" --> AG
-  AG -- "STT 스트림" --> RD
+  SP -- "CreateDispatch" --> LK
+  LK -- "agent job + 강사 오디오<br/>(사설망/TLS)" --> AG
+  AG --> MODEL
+  AG -- "caption XADD + lease<br/>(사설망/TLS)" --> RD
+  AG -. "상태 callback<br/>(internal HTTPS)" .-> SP
   RD -- "consume" --> SP
   LK -- "녹화" --> EG
   EG --> OBJ
@@ -76,6 +79,17 @@ flowchart LR
   API --> GW
   WK --> PG
 ```
+
+### 초기 배포 네트워크 경계
+
+| 출발 | 도착 | 용도 | 노출 원칙 |
+|---|---|---|---|
+| Spring(EC2) | LiveKit(EC2) | 토큰·Egress·명시 dispatch 제어 | EC2 내부 주소 우선 |
+| GPU `realtime-agent` | LiveKit(EC2) | agent 등록, job 수신, room 오디오 구독 | 사설망/VPN 또는 TLS endpoint |
+| GPU `realtime-agent` | 앱 Redis(EC2) | session lease, `caption.*` Streams 발행 | **6379 인터넷 공개 금지**, 보안그룹에서 GPU만 허용 |
+| GPU `realtime-agent` | Spring(EC2) | 준비·실행·종료 상태 callback | internal HTTPS + 서명 검증 |
+
+Spring이 GPU 프로세스를 직접 기동하거나 오디오를 중계하지 않는다. Spring은 LiveKit에 dispatch를 만들고, 이미 실행 중인 GPU `realtime-agent`가 LiveKit에서 job과 오디오를 받아 처리한다. EC2의 **앱 Redis**와 LiveKit/Egress용 Redis는 논리·인증·용도를 분리한다([canola ADR-0006](decisions/canola/0006-separate-app-and-livekit-redis.md)).
 
 ## 데이터플로우
 

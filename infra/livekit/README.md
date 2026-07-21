@@ -1,23 +1,29 @@
 # 미디어 서버 — LiveKit + Egress (셋업 · 트러블슈팅 · EC2 이전)
 
-> 관련: [../../docs/ARCHITECTURE.md](../../docs/ARCHITECTURE.md) · [ADR-0004 LiveKit self-host](../../docs/decisions/songjeongki/0004-media-livekit-selfhost.md) · [ADR-0010 VOD=Egress 녹화](../../docs/decisions/songjeongki/0010-self-host-vod.md)
+> 관련: [../../docs/ARCHITECTURE.md](../../docs/ARCHITECTURE.md) · [ADR-0004 LiveKit self-host](../../docs/decisions/songjeongki/0004-media-livekit-selfhost.md) · [ADR-0010 VOD=Egress 녹화](../../docs/decisions/songjeongki/0010-self-host-vod.md) · [ADR-0020 STT 전용 GPU 노드](../../docs/decisions/canola/0020-stt-only-gpu-node.md)
 >
 > **상태**: PoC 검증 완료(2026-07-15) — 라이브 화상 + Egress 녹화(MP4→MinIO) 성공. 임시 개인서버에서 검증했고, 실배포는 EC2. 이 문서의 값은 **템플릿**(`<...>`)이며 호스트별로 채운다.
 
 ## 1. 구성 개요
 
 ```
-[학생/강사 브라우저]                          [미디어 서버 1대 (Linux)]
+[학생/강사 브라우저]                          [EC2 애플리케이션·미디어 노드]
    │  WSS 시그널링   ──443──> nginx(TLS) ──7880──> LiveKit SFU
    │  WebRTC 미디어  ──7882/udp (직결, nginx 우회)──> LiveKit
                                                      │  (녹화 시)
-                              Redis <──통신──> Egress(headless Chrome)
+                    LiveKit 전용 Redis <──통신──> Egress(headless Chrome)
                                                      │  MP4
                                                   MinIO / S3
+
+[GPU 서버: realtime-agent + STT 모델]
+   ├──> EC2 LiveKit: agent 등록·job 수신·강사 오디오 구독
+   ├──> EC2 앱 Redis: lease·caption Streams 발행
+   └──> EC2 Spring: 서명된 lifecycle callback
 ```
 - **시그널링(WSS)**: `wss://<LIVEKIT_DOMAIN>` → nginx가 TLS 종료 → LiveKit `7880`(평문).
 - **미디어(WebRTC UDP)**: nginx 우회, 라우터/보안그룹이 `7882/udp`를 서버로 직접 전달.
 - **녹화(Egress)**: LiveKit↔Egress는 **Redis**로 통신. Egress가 헤드리스 Chrome으로 방을 합성 → MP4 → **MinIO**(PoC) / S3(EC2).
+- **STT(GPU 분리)**: GPU 서버에는 `realtime-agent`와 STT 모델만 둔다. Spring의 dispatch는 EC2 LiveKit를 거쳐 전달되며, GPU agent가 LiveKit 오디오를 직접 구독하고 **앱 Redis**에 자막을 쓴다. LiveKit 전용 Redis에는 자막을 쓰지 않는다.
 - 파일: [`docker-compose.yml`](docker-compose.yml) · [`livekit.yaml`](livekit.yaml) · [`egress.yaml`](egress.yaml) · [`request.json`](request.json)(MP4 스모크) · [`request-hls.json`](request-hls.json)(HLS·near-live, 제품용) · [`nginx-livekit.conf`](nginx-livekit.conf)
 - **녹화 출력 2종**: `request.json`=단일 MP4(검증 쉬움) / `request-hls.json`=HLS 세그먼트(`segment_duration` 조절, `live_playlist_name`으로 near-live). 제품 다시보기는 **HLS**([ADR-0010](../../docs/decisions/songjeongki/0010-self-host-vod.md)). **EC2에서 HLS 파이프라인 검증 완료(2026-07-17)**: room-composite egress → 2초 `.ts` 세그먼트 + `index.m3u8`(VOD, EVENT)·`live.m3u8`(near-live) → MinIO `recordings/` 업로드 확인.
   - ⚠️ **request*.json에 JSON 주석(`_comment` 등) 넣지 말 것** — `lk egress start`는 요청을 엄격 파싱(protojson)이라 알 수 없는 필드가 있으면 조용히 실패한다. 파일은 egress 요청 그대로만 유지.
@@ -99,6 +105,12 @@ docker run --rm --network host --entrypoint /bin/sh minio/mc:RELEASE.2025-08-13T
 - **보안그룹**: `7443/tcp`(시그널) + `7882/udp`(미디어) + `7881/tcp`(fallback). `7880`은 미노출(내부).
 - **클라이언트 접속 URL**: `wss://i15a703.p.ssafy.io:7443`.
 - **기동**: `docker compose -f infra/livekit/docker-compose.yml up -d` (앱 스택·인증서 준비 후).
+
+**GPU STT 연동**:
+- GPU `realtime-agent`의 `LIVEKIT_URL`은 위 EC2 endpoint를, Redis 설정은 EC2의 **앱 Redis**를 가리킨다. Spring과 agent의 `STT_AGENT_NAME`은 동일해야 한다.
+- 앱 Redis는 공인망 `0.0.0.0/0`에 열지 않는다. 같은 VPC/사설망 또는 VPN을 우선하고, 보안그룹은 GPU 서버 주소에서 오는 연결만 허용한다. TLS와 Redis 인증을 적용한다.
+- GPU 서버는 Spring/LiveKit/Redis를 자체 기동하지 않는다. `ai-api`·`ai-worker`도 CP3 배포 결정 전에는 올리지 않는다.
+- GPU 서버에 전달할 정확한 소스 범위와 기동 순서는 [GPU realtime-agent 배포 범위](../../docs/ai/GPU-REALTIME-AGENT-DEPLOYMENT.md)를 따른다.
 
 **사양**: Egress(Chrome) 때문에 **4 vCPU / 4GB 이상** 권장. 라이브만이면 더 작아도 됨.
 
