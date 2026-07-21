@@ -5,7 +5,7 @@ import pytest
 
 from app.stt.engine import SttStreamContext
 from app.stt.providers.openai_realtime import OpenAiRealtimeStreamingEngine
-from app.stt.segmentation import SpeechSegment
+from app.audio.segmentation import SpeechSegment
 
 
 class FakeWebSocket:

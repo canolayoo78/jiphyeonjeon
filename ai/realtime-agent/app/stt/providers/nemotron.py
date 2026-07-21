@@ -8,7 +8,7 @@ import numpy as np
 
 from app.stt.engine import SttStreamContext
 from app.stt.providers.segmented import SegmentedStreamingEngine
-from app.stt.segmentation import SpeechSegment
+from app.audio.segmentation import SpeechSegment
 
 
 class NemotronRecognizer(Protocol):

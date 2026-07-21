@@ -15,7 +15,7 @@ from app.stt.engine import (
     SttStreamStarted,
     TextDelta,
 )
-from app.stt.segmentation import SpeechSegment, VadSegmenter
+from app.audio.segmentation import SpeechSegment, VadSegmenter
 
 _STOP = object()
 _FAILED = object()

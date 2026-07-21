@@ -6,7 +6,7 @@ import pytest
 
 from app.stt.engine import AudioChunk, SttStreamContext
 from app.stt.providers.segmented import SegmentedStreamingEngine
-from app.stt.segmentation import SpeechSegment
+from app.audio.segmentation import SpeechSegment
 
 
 class FailingSegmentedEngine(SegmentedStreamingEngine):

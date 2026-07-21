@@ -1,6 +1,6 @@
 from app.stt.engine import SttStreamContext
 from app.stt.providers.nemotron import NemotronStreamingEngine
-from app.stt.segmentation import SpeechSegment
+from app.audio.segmentation import SpeechSegment
 
 
 class FakeRecognizer:

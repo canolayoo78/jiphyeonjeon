@@ -11,7 +11,7 @@ import websockets
 
 from app.stt.engine import SttStreamContext
 from app.stt.providers.segmented import SegmentedStreamingEngine
-from app.stt.segmentation import SpeechSegment
+from app.audio.segmentation import SpeechSegment
 
 _REALTIME_SAMPLE_RATE = 24_000
 
