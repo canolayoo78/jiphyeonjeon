@@ -44,13 +44,13 @@ async def run_room_job(
     }
     source = audio_source_factory(context, metadata.instructor_identity)
     pipeline = CaptionPipeline(engine, publisher)
-    await pipeline.start(
-        SttStreamContext(
-            session_id=metadata.session_id,
-            participant_identity=metadata.instructor_identity,
-        )
-    )
     try:
+        await pipeline.start(
+            SttStreamContext(
+                session_id=metadata.session_id,
+                participant_identity=metadata.instructor_identity,
+            )
+        )
         await source.connect()
         async for chunk in source.chunks():
             await pipeline.push_audio(chunk)

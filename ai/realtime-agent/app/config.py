@@ -25,6 +25,11 @@ class Settings:
     stt_provider: str
     redis_url: str
     redis_stream_key: str
+    openai_api_key: str = field(default="", repr=False)
+    openai_realtime_model: str = "gpt-realtime-whisper"
+    openai_realtime_delay: str = "low"
+    asr_model_id: str = "nvidia/nemotron-3.5-asr-streaming-0.6b"
+    asr_language: str = "ko-KR"
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -36,6 +41,15 @@ class Settings:
             stt_provider=os.getenv("STT_ENGINE_PROVIDER", "stub"),
             redis_url=os.getenv("REDIS_URL", "redis://localhost:6379/0"),
             redis_stream_key=os.getenv("CAPTION_STREAM_KEY", "ai:captions:live"),
+            openai_api_key=os.getenv("OPENAI_API_KEY", ""),
+            openai_realtime_model=os.getenv(
+                "OPENAI_REALTIME_TRANSCRIPTION_MODEL", "gpt-realtime-whisper"
+            ),
+            openai_realtime_delay=os.getenv("OPENAI_REALTIME_TRANSCRIPTION_DELAY", "low"),
+            asr_model_id=os.getenv(
+                "ASR_MODEL_ID", "nvidia/nemotron-3.5-asr-streaming-0.6b"
+            ),
+            asr_language=os.getenv("ASR_LANGUAGE", "ko-KR"),
         )
 
     def validate_agent_server(self) -> None:

@@ -46,3 +46,23 @@ Redis가 아니라 루트
 `docker-compose.yml`의 앱 Redis 주소를 `REDIS_URL`에 지정한다.
 
 Spring은 같은 `STT_AGENT_NAME`으로 explicit dispatch하고 ADR-0011 metadata를 전달해야 한다.
+
+## STT provider 전환
+
+`ai/.env`의 `STT_ENGINE_PROVIDER`만 바꿔 동일한 LiveKit/Redis 경로에서 실행한다.
+
+```dotenv
+STT_ENGINE_PROVIDER=openai-realtime
+OPENAI_API_KEY=sk-...
+OPENAI_REALTIME_TRANSCRIPTION_MODEL=gpt-realtime-whisper
+OPENAI_REALTIME_TRANSCRIPTION_DELAY=low
+
+# 또는 로컬 Nemotron
+STT_ENGINE_PROVIDER=nemotron
+ASR_MODEL_ID=nvidia/nemotron-3.5-asr-streaming-0.6b
+ASR_LANGUAGE=ko-KR
+```
+
+OpenAI 실행은 `uv sync`, Nemotron 실행은 `uv sync --extra nemotron`을 사용한다. Nemotron
+가중치는 최초 실행 시 Hugging Face에서 내려받는다. 두 provider 모두 공통 16 kHz mono 변환과
+client-side VAD를 사용하며 provider 내부에서 Redis에 직접 발행하지 않는다.

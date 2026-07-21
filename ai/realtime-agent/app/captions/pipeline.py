@@ -43,19 +43,23 @@ class CaptionPipeline:
         self._completed = asyncio.Event()
         self._failure: BaseException | None = None
         self._closed = False
+        self._stt_session_id: str | None = None
 
     async def start(self, context: SttStreamContext) -> None:
         if self._context is not None:
             raise RuntimeError("caption pipeline already started")
         self._context = context
-        await self._engine.start_stream(context)
+        started = await self._engine.start_stream(context)
+        self._stt_session_id = started.stt_session_id
         self._consumer_task = asyncio.create_task(self._consume_events())
 
     async def push_audio(self, chunk: AudioChunk) -> None:
         if self._context is None:
             raise RuntimeError("caption pipeline is not started")
+        self._raise_failure()
         self._last_audio_end_ms = max(self._last_audio_end_ms, chunk.audio_end_ms)
         await self._engine.push_audio(chunk)
+        self._raise_failure()
 
     async def finish(self, reason: str = "SESSION_ENDED") -> CaptionStreamCompleted:
         if self._context is None or self._consumer_task is None:
@@ -104,7 +108,7 @@ class CaptionPipeline:
                         CaptionDelta(
                             event_id=self._event_id(),
                             session_id=self._context.session_id,
-                            stt_session_id=self._context.session_id,
+                            stt_session_id=self._stt_session_id or self._context.session_id,
                             sequence=self._sequence,
                             audio_end_ms=event_audio_end_ms,
                             delta=event.text,
@@ -119,3 +123,7 @@ class CaptionPipeline:
             self._failure = exc
         finally:
             self._completed.set()
+
+    def _raise_failure(self) -> None:
+        if self._failure is not None:
+            raise self._failure

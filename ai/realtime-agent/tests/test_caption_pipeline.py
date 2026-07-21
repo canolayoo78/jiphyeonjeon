@@ -10,6 +10,7 @@ from app.stt.engine import (
     EngineCompleted,
     EngineEvent,
     SttStreamContext,
+    SttStreamStarted,
     TextDelta,
 )
 
@@ -21,8 +22,9 @@ class ScriptedEngine:
         self.closed = False
         self.last_audio_end_ms = 0
 
-    async def start_stream(self, context: SttStreamContext) -> None:
+    async def start_stream(self, context: SttStreamContext) -> SttStreamStarted:
         self.context = context
+        return SttStreamStarted("provider-session-1")
 
     async def push_audio(self, chunk: AudioChunk) -> None:
         self.last_audio_end_ms = chunk.audio_end_ms
@@ -56,6 +58,13 @@ class RecordingPublisher:
         self.completed.append(event)
 
 
+class FailingEventsEngine(ScriptedEngine):
+    async def events(self) -> AsyncIterator[EngineEvent]:
+        await self.queue.get()
+        raise RuntimeError("provider failed")
+        yield
+
+
 async def test_preserves_append_deltas_and_emits_one_completion() -> None:
     engine = ScriptedEngine()
     publisher = RecordingPublisher()
@@ -71,6 +80,7 @@ async def test_preserves_append_deltas_and_emits_one_completion() -> None:
     assert [event.delta for event in publisher.deltas] == ["안녕", " 하세요."]
     assert [event.sequence for event in publisher.deltas] == [1, 2]
     assert all(event.session_id == "session-1" for event in publisher.deltas)
+    assert all(event.stt_session_id == "provider-session-1" for event in publisher.deltas)
     assert completed.last_sequence == 2
     assert completed.audio_end_ms == 100
     assert publisher.completed == [completed]
@@ -102,3 +112,18 @@ async def test_caption_audio_time_never_regresses() -> None:
     await pipeline.finish()
 
     assert [event.audio_end_ms for event in publisher.deltas] == [100, 100]
+
+
+async def test_provider_event_failure_ends_finish_and_closes_engine() -> None:
+    engine = FailingEventsEngine()
+    pipeline = CaptionPipeline(engine, RecordingPublisher())
+    await pipeline.start(SttStreamContext("session-1", "instructor:1"))
+    await engine.emit(TextDelta("trigger", 10))
+
+    try:
+        await asyncio.wait_for(pipeline.finish(), timeout=1)
+    except RuntimeError as exc:
+        assert str(exc) == "provider failed"
+    else:
+        raise AssertionError("provider failure must propagate")
+    assert engine.closed is True

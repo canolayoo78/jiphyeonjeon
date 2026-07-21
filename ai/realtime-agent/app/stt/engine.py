@@ -13,6 +13,19 @@ class SttStreamContext:
 
 
 @dataclass(frozen=True, slots=True)
+class EngineCapabilities:
+    sample_rate: int
+    num_channels: int = 1
+    provider_endpointing: bool = False
+    incremental_deltas: bool = True
+
+
+@dataclass(frozen=True, slots=True)
+class SttStreamStarted:
+    stt_session_id: str
+
+
+@dataclass(frozen=True, slots=True)
 class AudioChunk:
     pcm: bytes
     sample_rate: int
@@ -41,7 +54,10 @@ EngineEvent = TextDelta | EngineWarning | EngineCompleted
 
 
 class StreamingSttEngine(Protocol):
-    async def start_stream(self, context: SttStreamContext) -> None: ...
+    @property
+    def capabilities(self) -> EngineCapabilities: ...
+
+    async def start_stream(self, context: SttStreamContext) -> SttStreamStarted: ...
 
     async def push_audio(self, chunk: AudioChunk) -> None: ...
 

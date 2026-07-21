@@ -17,6 +17,7 @@ related_decisions:
   - "ADR-0013"
   - "canola ADR-0012"
   - "canola ADR-0015"
+  - "canola ADR-0017"
 ---
 
 # 교체 가능한 스트리밍 STT와 실시간 자막 delta
@@ -250,6 +251,32 @@ MVP에서는 연결이 정상 유지된다는 전제에서 live delta 경로를 
 - 최근 Q&A rolling context의 시간 범위와 저장 구조
 - replica당 동시 강의실 수, 첫 delta p95, real-time factor, 정확도, backlog, publisher drain timeout의 실측 기준
 
-## 11. 구현 메모
+## 11. 구현 중 열린 고려 사항
 
-현재 체크아웃에는 LiveKit 구독·Nemotron 연결·Redis 발행을 포함한 제품 구현이 없다. 이 문서의 공유 payload는 CP2 구현 시 Python producer와 Java consumer의 fixture 기반 계약 테스트로 고정한다.
+이 목록은 **아직 해결되지 않은 구현 판단만** 유지한다. 항목이 해결되면 다음 조건을 모두 만족한 같은 변경에서 이 표에서 제거한다.
+
+1. 결정이 필요한 내용은 해당 canola ADR에 반영
+2. 동작은 코드와 자동화 테스트로 고정
+3. 완료 조건에 해당하는 검증 증거를 남김
+
+완료 이력을 이 표에 계속 쌓지 않는다. 채택 이유는 ADR, 동작 증거는 테스트와 커밋이 보존한다.
+
+| 상태 | 고려 사항 | 완료·제거 조건 | 정본 |
+|---|---|---|---|
+| OPEN | adapter session ID와 OpenAI 서버 session ID의 추적 관계 | `session.created`의 provider ID를 Redis `sttSessionId`로 연결하거나 adapter-owned ID임을 계약에서 명확히 구분 | ADR-0010, ADR-0018 |
+| OPEN | `capabilities` 필드와 provider endpointing/VAD 전환 | sample rate, language, delta 방식, endpointing, model revision 계약과 registry fail-fast 테스트 | ADR-0010 |
+| OPEN | audio normalizer와 segmentation의 정확한 입력·출력 경계 | 동일 PCM fixture로 provider 교체 시 입력 불변성 및 participant별 상태 격리 테스트 | ADR-0001, ADR-0010 |
+| OPEN | EngineCompleted 없는 EOF, engine start/events/finish 실패 | 실패 즉시 전파, completion 미발행, engine/source 회수 테스트 | ADR-0017 |
+| OPEN | engine finish와 전체 publisher drain timeout 기본값 | 설정 가능 bounded timeout 구현과 timeout 테스트; 수치는 provisional임을 설정에 표시 | ADR-0017 |
+| OPEN | AudioStream consumer 실패·unsubscribe·disconnect와 listener 정리 | background 오류 전파, listener 해제, closed guard와 늦은 callback 테스트 | ADR-0017 |
+| OPEN | room별 bounded Redis publisher queue/worker | 순서, 포화, 제한 retry, drain, XADD 실패 시 completion 부재 테스트 | ADR-0002, ADR-0017 |
+| OPEN | cancellation과 cleanup 오류의 원인 보존 | cancellation 재전파, 첫 오류 보존, close 멱등 테스트 | ADR-0017 |
+| OPEN | 기존 Nemotron wrapper의 lazy model/runtime 공유 범위 | adapter 계약 테스트와 동시 room 상태 격리 테스트; model ID/config 연결 | ADR-0010 |
+| OPEN | Stub과 Nemotron 공통 contract suite 구성 | start/push/events/finish/close, delta 순서·공백·오류·취소·flush suite를 두 provider에 적용 | ADR-0010 |
+
+## 12. 구현 메모
+
+현재 체크아웃에는 LiveKit Agents named room job, 강사 microphone 선택 구독, 공통 PCM/VAD 경계와
+`stub`, `nemotron`, `openai-realtime` adapter가 있다. provider 오류의 event stream 전파와
+OpenAI `item_id` 격리는 단위 테스트로 고정했다. ADR-0002 publisher worker, bounded finish,
+AudioStream 오류 전파 등 ADR-0017의 나머지 실패 lifecycle은 아직 구현되지 않았다.

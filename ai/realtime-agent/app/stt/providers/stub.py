@@ -5,9 +5,11 @@ from collections.abc import AsyncIterator
 
 from app.stt.engine import (
     AudioChunk,
+    EngineCapabilities,
     EngineCompleted,
     EngineEvent,
     SttStreamContext,
+    SttStreamStarted,
     TextDelta,
 )
 
@@ -25,10 +27,15 @@ class StubStreamingEngine:
     def started(self) -> bool:
         return self._started
 
-    async def start_stream(self, context: SttStreamContext) -> None:
+    @property
+    def capabilities(self) -> EngineCapabilities:
+        return EngineCapabilities(sample_rate=16_000)
+
+    async def start_stream(self, context: SttStreamContext) -> SttStreamStarted:
         if self._started:
             raise RuntimeError("stub stream already started")
         self._started = True
+        return SttStreamStarted(f"stub:{context.session_id}:{context.participant_identity}")
 
     async def push_audio(self, chunk: AudioChunk) -> None:
         if not self._started:
