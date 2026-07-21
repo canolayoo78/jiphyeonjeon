@@ -17,6 +17,8 @@ dependencies = [
     "numpy<2.5",
     "accelerate",
     "librosa",
+    "requests",
+    "websockets>=13",
 ]
 
 [dependency-groups]

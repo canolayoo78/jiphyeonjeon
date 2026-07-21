@@ -8,72 +8,37 @@ LiveKit 쪽에 특정 sample_rate/channel을 요청하지 않으므로, 프레�
 """
 import asyncio
 import logging
-import re
 
-import numpy as np
-import torch
-import torchaudio
 from livekit import rtc
 
 from app.config import Settings
+from app.stt.audio_utils import frame_to_mono16k_pcm
 from app.stt.nemotron_asr import NemotronStreamingASR
 from app.stt.redis_publisher import TranscriptPublisher
+from app.stt.text_format import split_into_lines
 from app.stt.vad_segmenter import SpeechSegment, VadSegmenter
 
 logger = logging.getLogger(__name__)
 
 _TARGET_SAMPLE_RATE = 16000
 
-# 문장 끝 구두점(.!? 연속 포함, 예: "...", "?!") 뒤에서 줄바꿈.
-_SENTENCE_BOUNDARY_RE = re.compile(r"[.!?]+")
-
-
-def _split_into_lines(text: str) -> str:
-    """완성된 문장은 한 줄로 확정하고, 아직 구두점이 안 붙은 나머지는 마지막 줄로 남긴다."""
-    text = text.strip()
-    if not text:
-        return text
-
-    lines: list[str] = []
-    start = 0
-    for match in _SENTENCE_BOUNDARY_RE.finditer(text):
-        end = match.end()
-        line = text[start:end].strip()
-        if line:
-            lines.append(line)
-        start = end
-
-    remainder = text[start:].strip()
-    if remainder:
-        lines.append(remainder)
-
-    return "\n".join(lines)
-
-
-def _frame_to_mono16k_pcm(frame: rtc.AudioFrame) -> bytes:
-    samples = np.frombuffer(bytes(frame.data), dtype=np.int16)
-    if frame.num_channels > 1:
-        samples = samples.reshape(-1, frame.num_channels).mean(axis=1).astype(np.int16)
-    if frame.sample_rate != _TARGET_SAMPLE_RATE:
-        waveform = torch.from_numpy(samples.astype(np.float32) / 32768.0).unsqueeze(0)
-        waveform = torchaudio.functional.resample(waveform, frame.sample_rate, _TARGET_SAMPLE_RATE)
-        samples = (waveform.squeeze(0).numpy() * 32768.0).astype(np.int16)
-    return samples.tobytes()
-
 
 class NemotronSttEngine:
+    ENGINE_ID = "nemotron"
+
     def __init__(self, settings: Settings) -> None:
         self._segmenter = VadSegmenter(sample_rate=_TARGET_SAMPLE_RATE)
         self._asr = NemotronStreamingASR(settings.asr_model_id, settings.asr_language)
         self._publisher = TranscriptPublisher(
-            settings.redis_url, f"{settings.redis_stream_key_prefix}:{settings.stt_room}"
+            settings.redis_url,
+            f"{settings.redis_stream_key_prefix}:{settings.stt_room}:{self.ENGINE_ID}",
         )
         # generate()가 모델 인스턴스에 스트리밍 상태를 얹었다 지우는 방식이라 세그먼트
         # 두 개가 동시에 들어오면 서로 상태를 지워버린다(AttributeError) — 반드시 직렬화한다.
         self._asr_lock = asyncio.Lock()
 
     def feed(self, participant_identity: str, frame: rtc.AudioFrame) -> None:
-        pcm = _frame_to_mono16k_pcm(frame)
+        pcm = frame_to_mono16k_pcm(frame, _TARGET_SAMPLE_RATE)
         for segment in self._segmenter.push(pcm):
             asyncio.create_task(self._transcribe_and_publish(participant_identity, segment))
 
@@ -118,7 +83,7 @@ class NemotronSttEngine:
         seq: int,
         revision: int,
     ) -> None:
-        formatted_text = _split_into_lines(text)
+        formatted_text = split_into_lines(text)
         entry_id = self._publisher.publish(
             text=formatted_text,
             start_ms=segment.start_ms,
