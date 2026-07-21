@@ -34,5 +34,6 @@ backend/.gradle/
 
 # Python (ai/) 가상환경·캐시
 ai/.venv/
+ai/models/
 __pycache__/
 *.pyc

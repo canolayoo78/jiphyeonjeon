@@ -11,10 +11,10 @@ STT engine 결과를 `ai:captions:live` 계약으로 발행한다.
 - provider-neutral `StreamingSttEngine`과 registry
 - append-only `caption.delta`, `caption.stream.completed` 정규화
 - async Redis Stream publisher
-- deterministic `stub` provider와 단위·계약·room job 테스트
+- `stub`, OpenAI Realtime, NVIDIA Nemotron provider와 단위·계약·room job 테스트
 
-실제 Nemotron provider, Redis session lease, Spring lifecycle callback은 다음 구현 단계다.
-현재 기본 `stub`은 배선 검증용이며 실제 STT 완료로 간주하지 않는다.
+Redis session lease와 Spring lifecycle callback은 다음 구현 단계다. `stub`은 배선 검증용이며
+실제 STT 완료로 간주하지 않는다.
 
 ## 검증
 
@@ -108,5 +108,7 @@ ASR_LANGUAGE=ko-KR
 ```
 
 OpenAI 실행은 `uv sync`, Nemotron 실행은 `uv sync --extra nemotron`을 사용한다. Nemotron
-가중치는 최초 실행 시 Hugging Face에서 내려받는다. 두 provider 모두 공통 16 kHz mono 변환과
-client-side VAD를 사용하며 provider 내부에서 Redis에 직접 발행하지 않는다.
+가중치는 최초 실행 시 Hugging Face에서 내려받는다. 현재 Nemotron extra는 검증된
+PyTorch `2.13.0+cu130`을 사용하며 NVIDIA GPU가 있는 Windows/Linux runtime 전용이다.
+CPU와 macOS 실행은 지원하지 않는다. 두 provider 모두 공통 16 kHz mono 변환과 client-side
+VAD를 사용하며 provider 내부에서 Redis에 직접 발행하지 않는다.
