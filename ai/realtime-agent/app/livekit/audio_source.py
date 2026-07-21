@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator
+from dataclasses import dataclass
 from typing import Any
 
 from livekit import rtc
@@ -11,6 +12,16 @@ from app.livekit.subscription import TrackDescriptor, apply_selective_subscripti
 from app.stt.engine import AudioChunk
 
 _CLOSED = object()
+
+
+class AudioSourceError(RuntimeError):
+    """Raised when a selected LiveKit microphone stream fails."""
+
+
+@dataclass(frozen=True, slots=True)
+class _AudioStreamFailure:
+    track_sid: str
+    error: BaseException
 
 
 class LiveKitInstructorAudioSource:
@@ -24,10 +35,13 @@ class LiveKitInstructorAudioSource:
         self._context = context
         self._room = context.room
         self._instructor_identity = instructor_identity
-        self._queue: asyncio.Queue[AudioChunk | object] = asyncio.Queue(maxsize=64)
+        self._queue: asyncio.Queue[AudioChunk | _AudioStreamFailure | object] = asyncio.Queue(
+            maxsize=64
+        )
         self._tasks: dict[str, asyncio.Task[None]] = {}
         self._audio_end_ms = 0
         self._closed = False
+        self._accepting_tracks = True
 
         self._room.on("track_published", self._on_track_published)
         self._room.on("track_subscribed", self._on_track_subscribed)
@@ -45,6 +59,10 @@ class LiveKitInstructorAudioSource:
             item = await self._queue.get()
             if item is _CLOSED:
                 return
+            if isinstance(item, _AudioStreamFailure):
+                raise AudioSourceError(
+                    f"LiveKit audio stream failed: track_sid={item.track_sid}"
+                ) from item.error
             assert isinstance(item, AudioChunk)
             yield item
 
@@ -52,6 +70,8 @@ class LiveKitInstructorAudioSource:
         if self._closed:
             return
         self._closed = True
+        self._accepting_tracks = False
+        self._remove_listeners()
         tasks = list(self._tasks.values())
         for task in tasks:
             task.cancel()
@@ -75,9 +95,13 @@ class LiveKitInstructorAudioSource:
         )
 
     def _on_track_published(self, publication: Any, participant: Any) -> None:
+        if not self._accepting_tracks:
+            return
         self._consider_publication(publication, participant)
 
     def _on_track_subscribed(self, track: Any, publication: Any, participant: Any) -> None:
+        if not self._accepting_tracks:
+            return
         if not self._is_selected_track(track, publication, participant):
             return
         track_sid = publication.sid
@@ -85,7 +109,7 @@ class LiveKitInstructorAudioSource:
             return
         task = asyncio.create_task(self._consume_track(track, track_sid))
         self._tasks[track_sid] = task
-        task.add_done_callback(lambda _task, sid=track_sid: self._tasks.pop(sid, None))
+        task.add_done_callback(lambda completed, sid=track_sid: self._on_consumer_done(sid, completed))
 
     def _on_track_unsubscribed(self, _track: Any, publication: Any, _participant: Any) -> None:
         task = self._tasks.pop(publication.sid, None)
@@ -93,7 +117,21 @@ class LiveKitInstructorAudioSource:
             task.cancel()
 
     def _on_disconnected(self, *_args: Any) -> None:
-        self._signal_closed()
+        if not self._accepting_tracks:
+            return
+        self._accepting_tracks = False
+        self._signal(
+            _AudioStreamFailure("room", ConnectionError("LiveKit room disconnected"))
+        )
+
+    def _on_consumer_done(self, track_sid: str, task: asyncio.Task[None]) -> None:
+        if self._tasks.get(track_sid) is task:
+            self._tasks.pop(track_sid, None)
+        if task.cancelled():
+            return
+        error = task.exception()
+        if error is not None and not self._closed:
+            self._signal(_AudioStreamFailure(track_sid, error))
 
     def _is_selected_track(self, track: Any, publication: Any, participant: Any) -> bool:
         return (
@@ -120,15 +158,26 @@ class LiveKitInstructorAudioSource:
             raise
         finally:
             await stream.aclose()
-            self._tasks.pop(track_sid, None)
+            current_task = asyncio.current_task()
+            if self._tasks.get(track_sid) is current_task:
+                self._tasks.pop(track_sid, None)
+
+    def _remove_listeners(self) -> None:
+        self._room.off("track_published", self._on_track_published)
+        self._room.off("track_subscribed", self._on_track_subscribed)
+        self._room.off("track_unsubscribed", self._on_track_unsubscribed)
+        self._room.off("disconnected", self._on_disconnected)
 
     def _signal_closed(self) -> None:
+        self._signal(_CLOSED)
+
+    def _signal(self, item: _AudioStreamFailure | object) -> None:
         if self._queue.full():
             try:
                 self._queue.get_nowait()
             except asyncio.QueueEmpty:
                 pass
         try:
-            self._queue.put_nowait(_CLOSED)
+            self._queue.put_nowait(item)
         except asyncio.QueueFull:
             pass
