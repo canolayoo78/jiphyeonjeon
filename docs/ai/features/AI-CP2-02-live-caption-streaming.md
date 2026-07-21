@@ -221,7 +221,7 @@ flush 완료를 무한정 기다리지 않는다. 제한 시간 안에 완료되
 
 | 상황 | MVP 동작 | 후속 고려 |
 |---|---|---|
-| Redis 일시 장애 | 짧은 bounded buffer에서 재시도, 초과 시 유실 범위 기록 | buffer 크기·재처리 정책 |
+| Redis 일시 장애 | `XADD` 오류를 room job으로 전파하고 completion 미발행 | room별 bounded queue, 제한 retry·drain 정책 |
 | Java consumer 일시 장애 | Redis retention 안에서 재소비 | `XAUTOCLAIM` pending 회수 |
 | STT engine/agent 연결 종료 | 실패 로그와 자막 degraded 노출 | 과실 주체별 재연결·sequence generation |
 | 중복 delivery | `eventId`로 Java가 중복 저장 방지 | 재시작 audio replay dedupe |
@@ -267,8 +267,7 @@ MVP에서는 연결이 정상 유지된다는 전제에서 live delta 경로를 
 | OPEN | `capabilities` 필드와 provider endpointing/VAD 전환 | sample rate, language, delta 방식, endpointing, model revision 계약과 registry fail-fast 테스트 | ADR-0010 |
 | OPEN | audio normalizer와 segmentation의 정확한 입력·출력 경계 | 동일 PCM fixture로 provider 교체 시 입력 불변성 및 participant별 상태 격리 테스트 | ADR-0001, ADR-0010 |
 | OPEN | EngineCompleted 없는 EOF, engine start/events/finish 실패 | 실패 즉시 전파, completion 미발행, engine/source 회수 테스트 | ADR-0017 |
-| OPEN | engine finish와 전체 publisher drain timeout 기본값 | 설정 가능 bounded timeout 구현과 timeout 테스트; 수치는 provisional임을 설정에 표시 | ADR-0017 |
-| OPEN | AudioStream consumer 실패·unsubscribe·disconnect와 listener 정리 | background 오류 전파, listener 해제, closed guard와 늦은 callback 테스트 | ADR-0017 |
+| OPEN | engine finish timeout 기본값 | 설정 가능 bounded timeout 구현과 timeout 테스트; 수치는 provisional임을 설정에 표시 | ADR-0017 |
 | OPEN | room별 bounded Redis publisher queue/worker | 순서, 포화, 제한 retry, drain, XADD 실패 시 completion 부재 테스트 | ADR-0002, ADR-0017 |
 | OPEN | cancellation과 cleanup 오류의 원인 보존 | cancellation 재전파, 첫 오류 보존, close 멱등 테스트 | ADR-0017 |
 | OPEN | 기존 Nemotron wrapper의 lazy model/runtime 공유 범위 | adapter 계약 테스트와 동시 room 상태 격리 테스트; model ID/config 연결 | ADR-0010 |
@@ -278,5 +277,6 @@ MVP에서는 연결이 정상 유지된다는 전제에서 live delta 경로를 
 
 현재 체크아웃에는 LiveKit Agents named room job, 강사 microphone 선택 구독, 공통 PCM/VAD 경계와
 `stub`, `nemotron`, `openai-realtime` adapter가 있다. provider 오류의 event stream 전파와
-OpenAI `item_id` 격리는 단위 테스트로 고정했다. ADR-0002 publisher worker, bounded finish,
-AudioStream 오류 전파 등 ADR-0017의 나머지 실패 lifecycle은 아직 구현되지 않았다.
+OpenAI `item_id` 격리와 AudioStream 오류 전파·listener 회수는 단위 테스트로 고정했다.
+ADR-0002의 후속 publisher queue/worker와 bounded finish 등 ADR-0017의 나머지 실패 lifecycle은
+아직 구현되지 않았다.

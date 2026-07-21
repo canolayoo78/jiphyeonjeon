@@ -3,6 +3,8 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator
 
+import pytest
+
 from app.captions.models import CaptionDelta, CaptionStreamCompleted
 from app.captions.pipeline import CaptionPipeline
 from app.stt.engine import (
@@ -63,6 +65,12 @@ class FailingEventsEngine(ScriptedEngine):
         await self.queue.get()
         raise RuntimeError("provider failed")
         yield
+
+
+class FailingPublisher(RecordingPublisher):
+    async def publish_delta(self, event: CaptionDelta) -> None:
+        self.deltas.append(event)
+        raise ConnectionError("redis unavailable")
 
 
 async def test_preserves_append_deltas_and_emits_one_completion() -> None:
@@ -126,4 +134,19 @@ async def test_provider_event_failure_ends_finish_and_closes_engine() -> None:
         assert str(exc) == "provider failed"
     else:
         raise AssertionError("provider failure must propagate")
+    assert engine.closed is True
+
+
+async def test_delta_publish_failure_prevents_completion() -> None:
+    engine = ScriptedEngine()
+    publisher = FailingPublisher()
+    pipeline = CaptionPipeline(engine, publisher)
+    await pipeline.start(SttStreamContext("session-1", "instructor:1"))
+    await engine.emit(TextDelta("안녕", 20))
+
+    with pytest.raises(ConnectionError, match="redis unavailable"):
+        await pipeline.finish()
+
+    assert len(publisher.deltas) == 1
+    assert publisher.completed == []
     assert engine.closed is True
