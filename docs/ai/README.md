@@ -27,8 +27,9 @@ Python AI는 FastAPI 한 프로세스가 아니다.
 2. [CONTRACT.md](../CONTRACT.md): 여러 팀이 함께 지켜야 하는 확정 계약
 3. [AI-BACKEND-INTEGRATION.md](AI-BACKEND-INTEGRATION.md): Java↔Python 상세 제안
 4. [LiveKit named-agent dispatch 흐름](references/LIVEKIT-NAMED-AGENT-DISPATCH-FLOW.md): `agentName` 등록·dispatch·job 할당의 기술 참고
-5. 이 디렉터리의 기능 문서: Python 처리 규칙과 인수 조건
-6. 코드와 테스트: 실제 구현 증거
+5. [공유 STT GPU runtime 설계·실험 계획](references/SHARED-STT-GPU-RUNTIME.md): 로컬 모델의 방별 격리·batching·용량 검증
+6. 이 디렉터리의 기능 문서: Python 처리 규칙과 인수 조건
+7. 코드와 테스트: 실제 구현 증거
 
 기술 참고 문서는 SDK 동작을 풀어 설명하는 비정본 문서다. 서로 다르면 위 순서에서 더 앞선 정본 문서를 우선한다. 상세 제안을 채택해 공유 계약이 바뀌면 같은 변경에서 `CONTRACT.md`, 관련 ADR, 양쪽 계약 테스트를 갱신한다.
 
