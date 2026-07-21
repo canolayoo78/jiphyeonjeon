@@ -5,17 +5,27 @@
 
 
 `realtime-agent`(ADR-0011) 골격을 FastAPI + raw LiveKit SDK로 만들고(ADR-0021), LiveKit 오디오 구독
+<<<<<<< HEAD
 → 로컬 STT(Nemotron) → Redis Streams 발행까지 동작하는 프로토타입을 완성했다. 이어서 같은 오디오를
 Nemotron/CLOVA Speech/OpenAI Realtime API 3개 엔진에 동시에 흘려 웹에서 나란히 비교하는 bake-off
 구조를 얹었다(ADR-0022) — CLOVA/OpenAI API 키가 아직 없어 실제 호출 검증은 못 한 상태.
+=======
+→ 로컬 STT(Nemotron) → Redis Streams 발행까지 동작하는 프로토타입을 완성했다.
+>>>>>>> df565f4701f43b2e34c42aa62f19a904c658f331
 
 1. **프로젝트 스캐폴딩** — `pyproject.toml`(uv), `.env.example`, `.gitignore`, `README.md`, `AGENTS.md`
 2. **LiveKit 연결** (`app/livekit_client/`) — subscribe-only 토큰 자체 발급(또는 `LIVEKIT_TOKEN` 사전발급 사용), 오디오 트랙만 선택 구독, 재접속 시 이미 게시 중인 트랙도 스캔해서 놓치지 않음
 3. **STT 파이프라인** (`app/stt/`) — VAD로 발화 구간을 자르고(`vad_segmenter.py`), Nemotron ASR로 스트리밍 전사(`nemotron_asr.py`), 문장부호 기준 줄바꿈 후처리 후 Redis Streams로 발행(`nemotron.py`, `redis_publisher.py`)
+<<<<<<< HEAD
 4. **실시간 모니터링 페이지** (`app/monitor.py`) — 브라우저에서 `GET /`로 자막을 실시간으로 확인(300ms 폴링, 문장 단위 표시, 로컬에서만 "초기화"되는 뷰), 3개 엔진을 3열로 나란히 비교
 5. **헬스체크** (`app/main.py`) — `/healthz`, `/readyz`(LiveKit 연결 + 최근 프레임 수신 여부)
 6. **STT 3종 bake-off** (`app/stt/fanout.py`, `clova.py`, `gpt_realtime.py`) — 같은 오디오를 Nemotron/CLOVA Speech/OpenAI Realtime API에 동시 발행, 각자 `stt:{room}:{engine}` Redis 스트림
 7. **ADR** — [`docs/decisions/parkjinwoo/0021-realtime-agent-fastapi-raw-sdk.md`](../docs/decisions/parkjinwoo/0021-realtime-agent-fastapi-raw-sdk.md), [`0022-multi-engine-stt-bakeoff.md`](../docs/decisions/parkjinwoo/0022-multi-engine-stt-bakeoff.md)
+=======
+4. **실시간 모니터링 페이지** (`app/monitor.py`) — 브라우저에서 `GET /`로 자막을 실시간으로 확인(300ms 폴링, 문장 단위 표시, 로컬에서만 "초기화"되는 뷰)
+5. **헬스체크** (`app/main.py`) — `/healthz`, `/readyz`(LiveKit 연결 + 최근 프레임 수신 여부)
+6. **ADR** — [`docs/decisions/박진우/0021-realtime-agent-fastapi-raw-sdk.md`](../docs/decisions/박진우/0021-realtime-agent-fastapi-raw-sdk.md)
+>>>>>>> df565f4701f43b2e34c42aa62f19a904c658f331
 
 ## 디렉토리 맵
 

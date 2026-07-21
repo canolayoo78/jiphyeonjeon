@@ -7,9 +7,12 @@ from fastapi import FastAPI
 from app.config import settings
 from app.livekit_client.connector import LiveKitConnector
 from app.monitor import router as monitor_router
+<<<<<<< HEAD
 from app.stt.clova import ClovaSttEngine
 from app.stt.fanout import FanOutSttEngine
 from app.stt.gpt_realtime import GptRealtimeSttEngine
+=======
+>>>>>>> df565f4701f43b2e34c42aa62f19a904c658f331
 from app.stt.nemotron import NemotronSttEngine
 
 logging.basicConfig(level=settings.log_level)
@@ -28,6 +31,7 @@ async def lifespan(app: FastAPI):
     # rtc.Room()이 생성 시점의 "현재 이벤트 루프"를 붙잡아두기 때문에, uvicorn이 자기
     # 이벤트 루프를 띄우기 전인 모듈 임포트 시점에 만들면 track_subscribed 같은 이벤트가
     # 실제로 돌지 않는 루프에 예약되어 영원히 콜백이 안 온다 — 반드시 lifespan 안에서 만든다.
+<<<<<<< HEAD
     # 3개 STT 엔진 성능 비교용 — 같은 오디오 프레임을 동시에 넘기고, 각자 자기 Redis
     # 스트림(stt:{room}:{engine})에 독립적으로 발행한다.
     stt_engine = FanOutSttEngine([
@@ -35,6 +39,9 @@ async def lifespan(app: FastAPI):
         ClovaSttEngine(settings),
         GptRealtimeSttEngine(settings),
     ])
+=======
+    stt_engine = NemotronSttEngine(settings)
+>>>>>>> df565f4701f43b2e34c42aa62f19a904c658f331
     connector = LiveKitConnector(settings, stt_engine)
     try:
         await connector.connect()

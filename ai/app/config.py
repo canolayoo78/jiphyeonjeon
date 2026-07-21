@@ -24,6 +24,7 @@ class Settings(BaseSettings):
     asr_model_id: str = "nvidia/nemotron-3.5-asr-streaming-0.6b"
     asr_language: str = "ko-KR"
 
+<<<<<<< HEAD
     # CLOVA Speech 짧은 문장 인식 REST API (https://api.ncloud-docs.com/docs/ai-naver-clovaspeechrecognition)
     # X-NCP-APIGW-API-KEY-ID / X-NCP-APIGW-API-KEY 헤더로 인증한다.
     clova_speech_client_id: str = ""
@@ -34,5 +35,7 @@ class Settings(BaseSettings):
     openai_api_key: str = ""
     openai_realtime_model: str = "gpt-4o-realtime-preview"
 
+=======
+>>>>>>> df565f4701f43b2e34c42aa62f19a904c658f331
 
 settings = Settings()
