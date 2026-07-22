@@ -1,0 +1,30 @@
+# CI/CD — EC2 자체 러너(shell executor, tag: ec2-liveclass)에서 제자리 빌드·배포.
+# 단일 호스트라 레지스트리/SSH 없음. docker-compose.prod.yml의 name: liveclass 고정 덕에
+# 러너 빌드 디렉토리와 무관하게 항상 같은 liveclass 스택을 갱신한다.
+stages:
+  - build
+  - deploy
+
+# MR 게이트: prod 이미지가 빌드되는지 검증(배포 안 함). 실제 시크릿 불필요 → 더미로 보간만 충족,
+# -p ci 로 prod 이미지(liveclass-*)와 격리한다.
+build:
+  stage: build
+  tags: [ec2-liveclass]
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  script:
+    - POSTGRES_PASSWORD=ci docker compose -p ci -f docker-compose.prod.yml build backend frontend
+
+# master 배포: 호스트의 /etc/liveclass/.env.prod 로 up --build, healthy까지 대기.
+deploy:
+  stage: deploy
+  tags: [ec2-liveclass]
+  resource_group: production          # 동시 배포 직렬화
+  environment:
+    name: production
+    url: https://i15a703.p.ssafy.io
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "master"'
+  script:
+    - docker compose -f docker-compose.prod.yml --env-file /etc/liveclass/.env.prod up -d --build --wait --wait-timeout 240
+    - docker compose -f docker-compose.prod.yml --env-file /etc/liveclass/.env.prod ps
