@@ -8,6 +8,16 @@ LiveKit 쪽에 특정 sample_rate/channel을 요청하지 않으므로, 프레�
 """
 import asyncio
 import logging
+<<<<<<< HEAD
+
+from livekit import rtc
+
+from app.config import Settings
+from app.stt.audio_utils import frame_to_mono16k_pcm
+from app.stt.nemotron_asr import NemotronStreamingASR
+from app.stt.redis_publisher import TranscriptPublisher
+from app.stt.text_format import split_into_lines
+=======
 import re
 
 import numpy as np
@@ -18,12 +28,19 @@ from livekit import rtc
 from app.config import Settings
 from app.stt.nemotron_asr import NemotronStreamingASR
 from app.stt.redis_publisher import TranscriptPublisher
+>>>>>>> df565f4701f43b2e34c42aa62f19a904c658f331
 from app.stt.vad_segmenter import SpeechSegment, VadSegmenter
 
 logger = logging.getLogger(__name__)
 
 _TARGET_SAMPLE_RATE = 16000
 
+<<<<<<< HEAD
+
+class NemotronSttEngine:
+    ENGINE_ID = "nemotron"
+
+=======
 # 문장 끝 구두점(.!? 연속 포함, 예: "...", "?!") 뒤에서 줄바꿈.
 _SENTENCE_BOUNDARY_RE = re.compile(r"[.!?]+")
 
@@ -62,18 +79,28 @@ def _frame_to_mono16k_pcm(frame: rtc.AudioFrame) -> bytes:
 
 
 class NemotronSttEngine:
+>>>>>>> df565f4701f43b2e34c42aa62f19a904c658f331
     def __init__(self, settings: Settings) -> None:
         self._segmenter = VadSegmenter(sample_rate=_TARGET_SAMPLE_RATE)
         self._asr = NemotronStreamingASR(settings.asr_model_id, settings.asr_language)
         self._publisher = TranscriptPublisher(
+<<<<<<< HEAD
+            settings.redis_url,
+            f"{settings.redis_stream_key_prefix}:{settings.stt_room}:{self.ENGINE_ID}",
+=======
             settings.redis_url, f"{settings.redis_stream_key_prefix}:{settings.stt_room}"
+>>>>>>> df565f4701f43b2e34c42aa62f19a904c658f331
         )
         # generate()가 모델 인스턴스에 스트리밍 상태를 얹었다 지우는 방식이라 세그먼트
         # 두 개가 동시에 들어오면 서로 상태를 지워버린다(AttributeError) — 반드시 직렬화한다.
         self._asr_lock = asyncio.Lock()
 
     def feed(self, participant_identity: str, frame: rtc.AudioFrame) -> None:
+<<<<<<< HEAD
+        pcm = frame_to_mono16k_pcm(frame, _TARGET_SAMPLE_RATE)
+=======
         pcm = _frame_to_mono16k_pcm(frame)
+>>>>>>> df565f4701f43b2e34c42aa62f19a904c658f331
         for segment in self._segmenter.push(pcm):
             asyncio.create_task(self._transcribe_and_publish(participant_identity, segment))
 
@@ -118,7 +145,11 @@ class NemotronSttEngine:
         seq: int,
         revision: int,
     ) -> None:
+<<<<<<< HEAD
+        formatted_text = split_into_lines(text)
+=======
         formatted_text = _split_into_lines(text)
+>>>>>>> df565f4701f43b2e34c42aa62f19a904c658f331
         entry_id = self._publisher.publish(
             text=formatted_text,
             start_ms=segment.start_ms,
