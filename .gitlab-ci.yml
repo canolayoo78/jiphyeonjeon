@@ -47,3 +47,19 @@ deploy-livekit:
   script:
     - docker compose -f infra/livekit/docker-compose.yml up -d --build
     - docker compose -f infra/livekit/docker-compose.yml ps
+
+# EC2 dev 인프라 스택(PG 5433·Redis 6380·RabbitMQ 5673/15673) — prod(liveclass)과 별개 프로젝트.
+# 로컬 개발자가 붙는 공유 dev 인프라. docker-compose.dev-infra.yml 변경 시 노출 + 수동.
+deploy-dev-infra:
+  stage: deploy
+  tags: [ec2-liveclass]
+  resource_group: dev-infra
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "master"'
+      changes:
+        - docker-compose.dev-infra.yml
+      when: manual
+      allow_failure: true
+  script:
+    - docker compose -f docker-compose.dev-infra.yml --env-file /etc/liveclass/.env.dev up -d --wait --wait-timeout 180
+    - docker compose -f docker-compose.dev-infra.yml --env-file /etc/liveclass/.env.dev ps
