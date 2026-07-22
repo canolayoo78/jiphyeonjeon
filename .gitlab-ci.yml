@@ -28,3 +28,22 @@ deploy:
   script:
     - docker compose -f docker-compose.prod.yml --env-file /etc/liveclass/.env.prod up -d --build --wait --wait-timeout 240
     - docker compose -f docker-compose.prod.yml --env-file /etc/liveclass/.env.prod ps
+
+# LiveKit 미디어 스택 배포 — infra/livekit/** 변경 시에만 노출 + 수동 트리거.
+# (livekit 재시작은 진행 중 라이브 세션을 끊으므로 사람이 타이밍 제어)
+deploy-livekit:
+  stage: deploy
+  tags: [ec2-liveclass]
+  resource_group: livekit
+  environment:
+    name: production-livekit
+    url: https://i15a703.p.ssafy.io:7443
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "master"'
+      changes:
+        - infra/livekit/**/*
+      when: manual
+      allow_failure: true          # 수동 미실행이 파이프라인을 막지 않게
+  script:
+    - docker compose -f infra/livekit/docker-compose.yml up -d --build
+    - docker compose -f infra/livekit/docker-compose.yml ps
