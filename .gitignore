@@ -37,3 +37,6 @@ ai/.venv/
 ai/models/
 __pycache__/
 *.pyc
+.pytest_cache/
+.pytest-*-tmp/
+.test-tmp*/

@@ -3,6 +3,9 @@
 LiveKit Agents named room job에서 강사 microphone만 선택 구독하고, 교체 가능한 streaming
 STT engine 결과를 `ai:captions:live` 계약으로 발행한다.
 
+운영 H200 서버로 가져갈 파일, 환경변수와 기동 절차는
+[GPU realtime-agent 배포 범위](../../docs/ai/GPU-REALTIME-AGENT-DEPLOYMENT.md)를 따른다.
+
 ## 현재 구현 범위
 
 - LiveKit `AgentServer`와 `@server.rtc_session(agent_name=...)`
