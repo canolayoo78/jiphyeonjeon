@@ -17,6 +17,8 @@ related_decisions:
   - "ADR-0011"
   - "ADR-0012"
   - "canola ADR-0015"
+  - "canola ADR-0021"
+  - "canola ADR-0022"
 ---
 
 # PPTX 지식화와 인덱스 수명주기
@@ -127,7 +129,7 @@ sequenceDiagram
 - [ ] 등록, 동일 job 중복, 재등록, 증분 추가, 삭제, 순서 역전을 계약·통합 테스트로 검증한다.
 - [ ] 손상 파일, MinIO/embedding/DB/결과 보고 장애와 DLQ 복구를 검증한다.
 - [ ] 고정 PPTX 평가셋의 파싱·출처·검색 품질 기준을 만족한다.
-- [ ] Python이 `core` 스키마를 쓰지 않는 권한 테스트가 있다.
+- [x] Python runtime role이 `core` 스키마를 쓰지 못하는 권한 테스트가 있다.
 
 ## 7. 열린 결정
 
@@ -146,4 +148,6 @@ sequenceDiagram
 
 ## 8. 구현 메모
 
-현재 체크아웃에는 `ai-worker` 소스와 migration이 없다.
+E3에서 Alembic `0001_rag_index_storage`, BGE-M3 `vector(1024)` storage adapter, shadow
+version 전환·stale delete·권한 통합 테스트까지 구현했다. RabbitMQ·MinIO·실제 embedding 호출과
+callback 조립은 E4 범위다.

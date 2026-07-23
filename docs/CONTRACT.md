@@ -38,6 +38,7 @@ PPTX MVP 잡 envelope는
 - `taskType`: `MATERIAL_INDEX|MATERIAL_DELETE`. 다운로드·파싱·청킹·임베딩은 `MATERIAL_INDEX` 한 job의 worker 내부 stage이며 별도 RabbitMQ job으로 쪼개지 않는다.
 - `inputRef`: `{ bucket, objectKey }`. index와 delete 모두 필수다. delete worker가 object storage 원본과 해당 material의 AI index를 함께 제거하므로 Spring은 원본을 먼저 삭제하지 않는다.
 - `materialVersion`: 같은 material의 재등록·삭제 순서 역전을 거부하기 위한 단조 증가 version이다.
+- 같은 material 작업은 직렬화한다. 저장된 version보다 낮은 `MATERIAL_DELETE`는 stale 작업으로 거부하고, stale이 아닌 delete만 해당 material의 모든 AI index와 `inputRef` 원본을 삭제한다. 더 높은 version의 후속 index는 재등록으로 허용한다([canola ADR-0022](decisions/canola/0022-material-index-delete-ordering.md)).
 - Spring은 outbox로 발행 신뢰성을 보장하고 AI worker는 `idempotencyKey`를 멱등 처리한다. 처리 실패는 retry 정책을 거쳐 DLQ로 보낸다.
 - 라이브 STT는 배치가 아니며 Redis Streams §3-3을 사용한다. 트랜스코드는 없고 VOD는 Egress 녹화다.
 

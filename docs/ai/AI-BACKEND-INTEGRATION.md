@@ -97,6 +97,8 @@ Spring이 자료를 삭제 예정 상태로 전환한 뒤 RabbitMQ로 발행한�
 
 AI worker는 `inputRef`의 원본 객체와 해당 `materialId`에서 파생된 모든 문서·chunk·embedding을 삭제한다. `materialVersion`은 삭제 범위가 아니라 늦게 도착한 작업의 순서를 판정하는 값이다. 두 대상의 삭제가 끝나야 `SUCCEEDED` callback을 보내며, Spring은 그 callback을 받은 뒤 자료의 공식 삭제 상태를 확정한다. 부분 실패 재처리를 위해 두 삭제는 모두 멱등해야 한다.
 
+저장된 material version보다 낮은 delete는 stale 작업으로 거부한다. `INDEX v3 → DELETE v2`는 삭제하지 않고 실패 결과를 보내며, `DELETE v2 → INDEX v3`는 재등록으로 허용한다([canola ADR-0022](../decisions/canola/0022-material-index-delete-ordering.md)).
+
 ### 3-3. 챗봇 질문
 
 ```http

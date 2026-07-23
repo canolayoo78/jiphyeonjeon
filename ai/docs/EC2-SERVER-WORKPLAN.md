@@ -84,6 +84,7 @@ Spring: MinIO/S3 업로드 완료
 - 같은 `materialId` 재등록은 기존 active version을 처리 중간에 지우지 않는다.
 - 실패한 새 version은 검색 대상이 되지 않는다.
 - `MATERIAL_DELETE`는 `inputRef` 원본 객체와 해당 material에서 파생된 모든 AI index를 멱등 삭제한다.
+- 저장된 version보다 낮은 delete는 stale로 거부하며, 더 높은 version의 후속 index는 재등록으로 허용한다.
 - 이미지 OCR·vision, 임의 PDF 변환, 직접 업로드 UI는 MVP에서 제외한다.
 
 ### 3.2 실시간 자막의 RAG 문맥 소비
@@ -129,7 +130,7 @@ Spring: 인증·수강 권한·lesson/session 범위 검증
 | `ai-api` | 기반 구현 | 독립 entrypoint와 health/readiness 완료, RAG/SSE는 E6에서 구현 |
 | `ai-worker` | 기반 구현 | 독립 lifecycle 완료, RabbitMQ ingestion은 E4에서 구현 |
 | `contracts` | 위치 확정 | 책임·경계 문서 완료, Java/Python fixture와 schema는 E2에서 구현 |
-| PostgreSQL `ai` 스키마 | 미구현 | migration, pgvector, version 전환 통합 테스트 |
+| PostgreSQL `ai` 스키마 | E3 완료 | Alembic migration, BGE-M3 vector(1024), shadow version 전환·권한 통합 테스트 |
 | PPTX ingestion | 미구현 | 등록·중복·재색인·삭제·실패/DLQ 검증 |
 | 최근 자막 context consumer | 미구현 | 독립 consumer group과 session 격리 테스트 |
 | RAG Q&A SSE | 미구현 | 정상·근거 부족·timeout·취소·scope 누출 테스트 |
@@ -178,11 +179,11 @@ worker 관리 HTTP는 기본 `127.0.0.1:8011`이며 업무 API가 아니다. 컨
 
 권장 커밋: `feat: RAG 인덱스 저장 구조 구성`
 
-- [ ] pgvector extension과 `ai` schema migration을 만든다.
-- [ ] document/material version, chunk, embedding, ingestion job, model run을 정의한다.
-- [ ] active version은 하나만 검색되도록 DB 제약 또는 원자적 전환을 구현한다.
-- [ ] Python이 `core` schema에 쓰지 못하는 경계를 테스트한다.
-- [ ] 실제 PostgreSQL 기반 repository 통합 테스트를 작성한다.
+- [x] pgvector extension과 `ai` schema migration을 만든다.
+- [x] document/material version, chunk, embedding, ingestion job, model run을 정의한다.
+- [x] active version은 하나만 검색되도록 DB 제약과 원자적 전환을 구현한다.
+- [x] Python runtime role이 `core` schema에 쓰지 못하는 경계를 테스트한다.
+- [x] 실제 PostgreSQL 기반 repository 통합 테스트를 작성한다.
 
 완료 증거: migration 적용 결과, 재적용 안전성, version 전환·rollback 테스트.
 
@@ -303,5 +304,5 @@ duration_ms, retry_count, error_code
 - 대표 `jobId`·`requestId`·Redis entry 또는 SSE 종료 event
 - 완료하지 않은 항목과 다음 커밋 한 개
 
-다음 작업은 **E2: 공유 계약과 테스트 fixture**다. E1의 실행 기반 위에서 Java/Python 경계 payload를
-먼저 고정하고, 실제 PostgreSQL·RabbitMQ·RAG 기능은 뒤 단계에서 연결한다.
+다음 작업은 **E4: RabbitMQ ingestion과 PPTX index pipeline**이다. E3 저장 경계 위에
+consumer, MinIO asset reader, parser·chunker·BGE-M3 adapter와 callback을 연결한다.

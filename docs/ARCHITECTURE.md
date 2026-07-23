@@ -171,7 +171,7 @@ flowchart LR
 
 **`core` (Spring 쓰기, 공식)**: `user`(role enum) · `course`→`curriculum_section`→`lesson` · `live_session`(lesson의 라이브 인스턴스) · `video_asset`(Egress 녹화 HLS)·`material_asset`(PPTX) · `enrollment`·`learning_progress`·`bookmark` · `published_transcript`·`glossary_term` · `quiz`·`quiz_question`·`quiz_attempt` · `chat_message` · `outbox_events`
 
-**`ai` (Python 쓰기, 후보/원본)**: `transcript_segment`(원본 STT) · `document_chunk`·`chunk_embedding` · `glossary_candidate`·`transcript_note`·`quiz_candidate` · `ai_question`·`ai_answer` · `model_run`·`job_run`
+**`ai` (Python 쓰기, 후보/원본)**: `material_version`·`document_chunk`·`chunk_embedding`(RAG index) · `model_run`·`job_run`. 자막은 Spring이 원본을 저장하며, 용어·노트·퀴즈 후보는 해당 기능을 재채택할 때 추가한다.
 
 - `lesson`은 **라이브로 진행**되고, 끝나면 그 **녹화(video_asset=Egress HLS)** 가 다시보기 소스. 영상 업로드 없음(자료 PPTX만).
 - **2계층**: 원본(ai, 보존·RAG·타임스탬프) → 강사 수정 → 게시본(core, 학생 노출).
