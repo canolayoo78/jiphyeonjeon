@@ -1,5 +1,8 @@
 # 로컬 STT 모델(Nemotron) 파이프라인 — 바꾸거나 추가할 수 있는 지점
 
+> **주의: 이전 `ai/app` PoC 기준 문서다.** 현재 provider/audio 구조와 GPU 작업 기준은
+> [GPU 서버 담당 설계서](GPU-SERVER-WORKPLAN.md) 및 `ai/realtime-agent/app`을 우선한다.
+
 지금 구현(`app/stt/nemotron.py` 등)을 기준으로, 어디를 건드리면 뭐가 바뀌는지 레이어별로 정리한다.
 `.env`로 바로 바꿀 수 있는 것과 코드 수정이 필요한 것을 구분했다.
 

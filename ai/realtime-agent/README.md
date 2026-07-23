@@ -14,17 +14,24 @@ STT engine 결과를 `ai:captions:live` 계약으로 발행한다.
 - provider-neutral `StreamingSttEngine`과 registry
 - append-only `caption.delta`, `caption.stream.completed` 정규화
 - async Redis Stream publisher
+- Redis session lease와 서명된 Spring lifecycle callback 송신
 - `stub`, OpenAI Realtime, NVIDIA Nemotron provider와 단위·계약·room job 테스트
 
-Redis session lease와 Spring lifecycle callback은 다음 구현 단계다. `stub`은 배선 검증용이며
-실제 STT 완료로 간주하지 않는다.
+lease와 callback은 코드·단위 테스트까지 구현됐지만 실제 EC2 Redis/Spring 왕복 검증 전이므로
+운영 완료로 간주하지 않는다. `stub`도 배선 검증용이며 실제 STT 완료로 간주하지 않는다.
 
 ## 검증
 
 ```powershell
-uv sync
+uv sync --frozen
 uv run pytest
 uv run ruff check app tests
+```
+
+Windows에서 시스템 pytest temp ACL이 잠긴 개발 환경은 workspace 안의 ignored basetemp를 명시한다.
+
+```powershell
+uv run pytest --basetemp=.pytest-tmp
 ```
 
 ## 로컬 agent server
@@ -110,7 +117,7 @@ ASR_MODEL_ID=nvidia/nemotron-3.5-asr-streaming-0.6b
 ASR_LANGUAGE=ko-KR
 ```
 
-OpenAI 실행은 `uv sync`, Nemotron 실행은 `uv sync --extra nemotron`을 사용한다. Nemotron
+OpenAI 실행은 `uv sync --frozen`, Nemotron 실행은 `uv sync --frozen --extra nemotron`을 사용한다. Nemotron
 가중치는 최초 실행 시 Hugging Face에서 내려받는다. 현재 Nemotron extra는 검증된
 PyTorch `2.13.0+cu130`을 사용하며 NVIDIA GPU가 있는 Windows/Linux runtime 전용이다.
 CPU와 macOS 실행은 지원하지 않는다. 두 provider 모두 공통 16 kHz mono 변환과 client-side

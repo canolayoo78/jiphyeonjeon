@@ -1,5 +1,8 @@
 # LiveKit STT 관련 파라미터/API 정리
 
+> **주의: 이전 `ai/app` raw SDK PoC 기준 문서다.** 현재 구현은 `ai/realtime-agent`의
+> `livekit-agents` AgentServer를 사용한다. 작업 기준은 [AI 서버 분리 작업 가이드](README.md)다.
+
 이 프로젝트(`ai/`)가 실제로 쓰고 있는 것과, LiveKit이 제공하지만 아직 안 쓰는 것을 구분해서 정리한다.
 설치된 `livekit` 1.1.13 패키지 소스(`.venv/Lib/site-packages/livekit/rtc/audio_stream.py`)를 직접 확인한 내용 기준.
 
