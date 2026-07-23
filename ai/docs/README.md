@@ -10,7 +10,8 @@
 | 담당 | 먼저 읽을 문서 | 소유 범위 |
 |---|---|---|
 | GPU 서버 | [GPU-SERVER-WORKPLAN.md](GPU-SERVER-WORKPLAN.md) | `ai/realtime-agent`, GPU runtime, LiveKit audio 구독, STT, Redis 발행, lifecycle callback 송신 |
-| EC2 | [EC2-SERVER-WORKPLAN.md](EC2-SERVER-WORKPLAN.md) | Spring dispatch·callback·caption consumer, LiveKit/Egress, 앱 Redis, 네트워크·secret |
+| EC2 Python | [EC2-SERVER-WORKPLAN.md](EC2-SERVER-WORKPLAN.md) | `ai-api`, `ai-worker`, contracts, RAG data·queue·cache·배포 기반 |
+| Spring/미디어 연동 | [SERVER-INTEGRATION-CONTRACT.md](SERVER-INTEGRATION-CONTRACT.md) | dispatch·callback·자막 전달과 LiveKit/Egress의 공동 경계 |
 | 공동 | [SERVER-INTEGRATION-CONTRACT.md](SERVER-INTEGRATION-CONTRACT.md) | metadata, callback, Redis Stream, 통합 시나리오와 완료 판정 |
 | 마이그레이션 | [EC2-MIGRATION-ROADMAP.md](EC2-MIGRATION-ROADMAP.md) | 커밋별 구현 순서와 구형 `ai/app`, `ai/RAG` 제거 게이트 |
 
@@ -21,9 +22,9 @@ ADR-0015의 목표 구조는 세 배포 단위다.
 ```text
 ai/
 ├─ realtime-agent/   # CP2 구현 중: LiveKit room-bound 실시간 STT, GPU 배포
-├─ ai-api/           # CP3 목표: FastAPI RAG HTTP/SSE, 현재 미구현
-├─ ai-worker/        # CP3 목표: RabbitMQ PPTX ingestion, 현재 미구현
-├─ contracts/        # 목표: 서비스 간 schema/fixture, 현재 미구현
+├─ ai-api/           # CP3: 실행·생존성 기반 구현, RAG HTTP/SSE 미구현
+├─ ai-worker/        # CP3: 실행·생존성 기반 구현, RabbitMQ ingestion 미구현
+├─ contracts/        # 서비스 간 schema/fixture 위치 확정, 실제 계약은 E2 예정
 ├─ experiments/      # 목표: 제품 import 밖 실험 코드, 현재 미구현
 └─ docs/             # 담당자 작업·검증 문서
 ```
@@ -66,7 +67,9 @@ HTTP 응답 같은 완료 증거를 남겨야 한다.
 ## 개발 착수 판단
 
 GPU 담당자는 배포 환경 구성, Nemotron H200 smoke, Redis/callback 통합을 바로 시작할 수 있다.
-EC2 담당자도 dispatch 멱등성, callback endpoint, Redis consumer를 바로 병렬 개발할 수 있다.
+EC2 Python 담당자는 E2 공유 계약 fixture를 시작으로 `ai-worker` ingestion과 `ai-api` RAG 기반을
+순서대로 개발한다. Spring의 dispatch·callback 수신·FE 자막 consumer는 공동 계약의 상대 경계이며
+Spring 담당 구현이다.
 
 단, **라이브 종료 전체 통합은 즉시 구현할 수 없다.** Spring이 이미 실행 중인 room job에 “신규
 오디오 수신 중단 후 flush”를 전달하는 transport와 bounded timeout 값이 아직 확정되지 않았다.

@@ -1,18 +1,21 @@
 # LiveClass AI
 
-AI 서비스의 현재 제품 구현은 [`realtime-agent`](realtime-agent/README.md)다. LiveKit room job에서
-강사 오디오를 구독하고 교체 가능한 STT provider로 처리한 뒤 앱 Redis에 실시간 자막을 발행한다.
+AI 서비스의 현재 기능 구현은 [`realtime-agent`](realtime-agent/README.md)다. EC2의 `ai-api`와
+`ai-worker`는 독립 실행·생존성 기반만 있으며 RAG와 ingestion 기능은 아직 구현 중이다.
 
 ## 디렉터리
 
 ```text
 ai/
-├─ realtime-agent/  # CP2 실시간 STT 제품 코드
+├─ realtime-agent/  # CP2 실시간 STT 제품 코드, GPU 배포
+├─ ai-api/          # EC2 FastAPI 기반, RAG/SSE 미구현
+├─ ai-worker/       # EC2 worker 기반, RabbitMQ ingestion 미구현
+├─ contracts/       # 공유 schema/fixture 위치, E2에서 계약 추가
 └─ docs/            # 서버 분리·마이그레이션 작업 문서
 ```
 
-`ai-api`, `ai-worker`, `contracts`, `experiments`는 후속 CP에서 추가할 목표 구조이며 아직 미구현이다.
-구형 RAG PoC는 제거됐으며 CP3 구현 시 현재 계약에 맞춰 새로 구성한다.
+`experiments`는 후속 CP의 목표 구조이며 아직 없다. 구형 RAG PoC는 제거됐으며 CP3 기능은 현재
+계약에 맞춰 새로 구현한다.
 
 ## 실행과 테스트
 

@@ -1,100 +1,307 @@
-# EC2 담당 작업·완료 설계서
+# EC2 Python AI 작업·완료 설계서
 
-## 1. 책임과 비책임
+> 기능 정본: [`docs/ai`](../../docs/ai/README.md) · 공유 계약: [`docs/CONTRACT.md`](../../docs/CONTRACT.md) · 서버 간 계약: [SERVER-INTEGRATION-CONTRACT.md](SERVER-INTEGRATION-CONTRACT.md)
 
-EC2는 Spring 업무 권위, LiveKit/Egress, 앱 Redis와 LiveKit 전용 Redis를 운영한다. Spring이 라이브
-세션·강사 권한·room 관계를 검증하고 explicit dispatch와 종료 순서를 소유한다. STT 모델 추론이나
-오디오 중계는 EC2 Spring이 수행하지 않는다.
+## 1. 목적과 작업 경계
 
-## 2. 서버 내부 파이프라인
+이 문서는 GPU STT 서버가 아닌 **EC2에서 실행할 Python AI 서비스**의 구현 순서와 완료 기준을
+정한다. EC2에는 Spring과 미디어 인프라뿐 아니라 CP3의 `ai-api`, `ai-worker`와 이들이 사용하는
+RabbitMQ·MinIO/S3·PostgreSQL/pgvector·앱 Redis가 함께 있다.
+
+### 이 작업의 소유 범위
+
+- `ai-api`: Spring 내부 요청을 받는 FastAPI RAG/SSE 서비스
+- `ai-worker`: RabbitMQ 작업을 소비하는 PPTX ingestion 서비스
+- `contracts`: Java/Python이 함께 검증할 payload schema와 fixture
+- PostgreSQL `ai` 스키마와 pgvector 기반 검색 데이터
+- `ai-rag-live` Redis consumer group과 세션별 bounded 최근 자막 문맥
+- Python 서비스 공통 설정, 내부 인증, 로깅, metric, health/readiness, graceful shutdown
+- EC2용 Dockerfile/Compose와 DB·Redis·RabbitMQ·MinIO 연결
+
+### 인접 팀 소유 범위
+
+| 범위 | 소유자 | EC2 Python의 연동 동작 |
+|---|---|---|
+| LiveKit 오디오 구독·STT·자막 발행 | GPU `realtime-agent` | GPU가 발행한 `ai:captions:live`를 `ai-rag-live` group으로 소비 |
+| 권한·세션·강의·공식 게시 데이터 | Spring | Spring이 검증한 내부 요청만 받고 `core` 스키마는 수정하지 않음 |
+| Agent dispatch·callback 수신·FE 자막 전달 | Spring | 공유 fixture를 제공하고 Spring 경계와 통합 검증 |
+| 영상·녹화·room 종료 | LiveKit/Egress + Spring | 장애를 코어 종료로 전파하지 않고 AI 처리 상태만 보고 |
+
+Spring `backend/`와 GPU `ai/realtime-agent/` 구현은 명시적인 공동 작업 요청 없이 수정하지 않는다.
+Python은 `core` 스키마를 직접 쓰지 않고 자체 `ai` 스키마만 소유한다.
+
+## 2. 목표 파일 구조
 
 ```text
-강사 라이브 시작 요청
-→ Spring 권한/sessionId·lessonId·roomName 검증
-→ DB에 sessionId + agentName 멱등 dispatch 상태 저장
-→ EC2 LiveKit AgentDispatchService.CreateDispatch
-→ GPU agent callback 수신·검증·AI 상태 저장
-→ 앱 Redis spring-live consumer group으로 caption 소비
-→ eventId 멱등 처리·sequence 검증·원본 delta 저장
-→ FE 자막 WebSocket/SSE push
-
-강사 종료 요청
-→ session ENDING
-→ STT 입력 종료 요청 및 bounded flush 대기
-→ caption.stream.completed lastSequence 소비 확인
-→ Egress 종료 + LiveKit DeleteRoom
-→ room 부재 확인 후 ENDED
+ai/
+├─ ai-api/
+│  ├─ app/
+│  │  ├─ api/                 # internal HTTP와 SSE adapter
+│  │  ├─ application/         # 질문 처리 use case
+│  │  ├─ retrieval/           # 자료·최근 자막 검색 port
+│  │  ├─ adapters/            # PostgreSQL, Redis, LLM client
+│  │  └─ main.py              # 조립만 담당
+│  ├─ tests/
+│  ├─ pyproject.toml
+│  └─ Dockerfile
+├─ ai-worker/
+│  ├─ app/
+│  │  ├─ consumers/           # RabbitMQ envelope 수신
+│  │  ├─ ingestion/           # PPTX parse·chunk·embedding use case
+│  │  ├─ adapters/            # MinIO/S3, pgvector, callback
+│  │  └─ main.py              # worker 조립만 담당
+│  ├─ tests/
+│  ├─ pyproject.toml
+│  └─ Dockerfile
+├─ contracts/
+│  ├─ schemas/                # JSON Schema 또는 동등한 공유 형식
+│  └─ fixtures/               # Java/Python 공통 정상·실패 payload
+├─ realtime-agent/            # GPU 담당, 이번 구현 범위 아님
+├─ docs/
+└─ .env.example               # 실제 secret 금지
 ```
 
-## 3. 현재 구현 수준
+서비스끼리 다른 서비스의 `app` 패키지를 import하지 않는다. 공유 가능한 것은 계약 fixture와 작은
+기술 중립 유틸리티뿐이며, application 규칙을 `common` 패키지에 숨기지 않는다.
 
-저장소 검색 기준으로 Spring의 dispatch, live-agent callback endpoint, Redis caption consumer 구현은
-아직 확인되지 않았다. 따라서 아래 항목은 문서 계약만 존재하는 **미구현** 상태다. LiveKit/Egress
-인프라 PoC는 별도 완료됐지만 GPU agent와의 운영 네트워크 통합은 아직 증거가 없다.
+## 3. EC2 내부 파이프라인
 
-| 항목 | 상태 | 완료 기준 |
+### 3.1 PPTX 등록·재색인·삭제
+
+```text
+Spring: MinIO/S3 업로드 완료
+→ RabbitMQ pptx.registered
+→ ai-worker: envelope와 jobId 멱등 검증
+→ objectKey로 PPTX 다운로드
+→ PPTX가 직접 제공하는 텍스트·표·발표자 노트 추출
+→ chunk 생성과 embedding
+→ PostgreSQL ai 스키마에 새 content version 저장
+→ 전체 성공 뒤 active version 원자적 전환
+→ Spring 서명 HTTP callback으로 성공/실패 보고
+```
+
+- 같은 `jobId` 재전달은 중복 처리하지 않는다.
+- 같은 `materialId` 재등록은 기존 active version을 처리 중간에 지우지 않는다.
+- 실패한 새 version은 검색 대상이 되지 않는다.
+- `pptx.deleted`는 해당 material의 active 검색 데이터를 제거하거나 비활성화한다.
+- 이미지 OCR·vision, 임의 PDF 변환, 직접 업로드 UI는 MVP에서 제외한다.
+
+### 3.2 실시간 자막의 RAG 문맥 소비
+
+```text
+GPU realtime-agent
+→ XADD ai:captions:live caption.delta
+→ ai-api 측 ai-rag-live consumer group
+→ sessionId별 bounded rolling context
+→ 질문 시 contextTimeMs 이전 최근 문맥 검색
+```
+
+- Spring의 `spring-live`와 Python의 `ai-rag-live`는 반드시 다른 consumer group이다.
+- `delta`의 선행 공백과 문장부호를 변경하지 않는다.
+- 장기 자막 원본의 권위는 Spring 저장본이며 Python 메모리는 짧은 검색 문맥만 유지한다.
+- rolling window, backlog, retention 수치는 운영 측정 전 provisional 설정으로 둔다.
+
+### 3.3 근거 기반 Q&A SSE
+
+```text
+Spring: 인증·수강 권한·lesson/session 범위 검증
+→ POST /internal/v1/rag/answers:stream
+→ ai-api: S2S 인증과 requestId 검증
+→ 질문 시점의 active material version 검색
+→ contextTimeMs 이전 최근 자막 문맥 검색
+→ 근거 충분성 판정
+→ LLM streaming
+→ answer.delta 반복
+→ answer.done + PPTX slide/자막 시간 citation
+```
+
+- 브라우저는 `ai-api`를 직접 호출하지 않는다.
+- 자료는 라이브 중 변경되지 않는다는 MVP 전제를 사용한다.
+- 근거가 부족하면 추측 답변 대신 `insufficient` 또는 정해진 오류 event로 종료한다.
+- client disconnect 시 진행 중 retrieval/LLM 작업을 취소한다.
+- 질문·답변 본문은 MVP에서 영속 저장하지 않고 model run과 제한된 trace만 남긴다.
+
+## 4. 현재 구현 수준
+
+| 항목 | 상태 | 근거·다음 완료 조건 |
 |---|---|---|
-| LiveKit/Egress EC2 구성 | 부분 구현 | 기존 PoC + 운영 EC2 room/recording smoke |
-| explicit named-agent dispatch | 미구현 | DB 멱등성 + LiveKit SDK 계약 테스트 + 실제 dispatch |
-| lifecycle callback endpoint | 미구현 | HMAC/replay/idempotency/state transition 테스트 통과 |
-| 앱 Redis caption consumer | 미구현 | 독립 group, 재시작, 중복/순서 처리 테스트 통과 |
-| FE 실시간 자막 전달 | 미구현 | session 라우팅과 연결 종료 smoke |
-| 종료 orchestration | 미구현 | completed/timeout 양쪽에서 core 종료 보장 |
-| caption retention·XAUTOCLAIM | 후속 | MVP 실측 후 결정 |
-| agent crash 자동 재기동·복구 | 후속 | 별도 운영 ADR |
-| `ai-api`/`ai-worker` 배포 | 후속 | CP3에서 위치와 계약 재결정 |
+| GPU `realtime-agent` | 다른 담당자 부분 구현 | EC2에서는 수정하지 않고 통합 fixture만 사용 |
+| `ai-api` | 기반 구현 | 독립 entrypoint와 health/readiness 완료, RAG/SSE는 E6에서 구현 |
+| `ai-worker` | 기반 구현 | 독립 lifecycle 완료, RabbitMQ ingestion은 E4에서 구현 |
+| `contracts` | 위치 확정 | 책임·경계 문서 완료, Java/Python fixture와 schema는 E2에서 구현 |
+| PostgreSQL `ai` 스키마 | 미구현 | migration, pgvector, version 전환 통합 테스트 |
+| PPTX ingestion | 미구현 | 등록·중복·재색인·삭제·실패/DLQ 검증 |
+| 최근 자막 context consumer | 미구현 | 독립 consumer group과 session 격리 테스트 |
+| RAG Q&A SSE | 미구현 | 정상·근거 부족·timeout·취소·scope 누출 테스트 |
+| 용어 기능 | 보류 | CP3 indexing/Q&A 안정화 후 범위 재결정 |
+| 정제 자막 | 보류 | 실시간 자막과 분리해 2주차 이후 재검토 |
 
-## 4. TODO
+레거시 `ai/app`과 `ai/RAG`를 제거한 것은 위 기능의 구현 완료를 뜻하지 않는다. CP3 서비스는 현재
+계약을 기준으로 새로 구현한다.
 
-dispatch, callback, caption consumer는 종료 transport 결정과 무관하므로 바로 개발한다. 종료
-orchestration은 port와 fake 기반 테스트까지 진행하고 실제 adapter는 공동 계약 확정 뒤 붙인다.
+## 5. 커밋 단위 실행 계획
 
-### 네트워크·인프라
+각 단계는 앞 단계의 완료 게이트를 통과한 뒤 진행한다. 빈 handler나 사용하지 않는 queue를 만들어
+완료처럼 보이게 하지 않는다.
 
-- [ ] 앱 Redis `6379`와 LiveKit/Egress 전용 Redis `127.0.0.1:6380`의 구성·동시 기동은 완료했다. LiveKit/Egress smoke 후 완료 처리한다.
-- [ ] 앱 Redis를 공인망에 열지 않고 GPU 서버 소스만 방화벽/ACL로 허용한다.
-- [ ] GPU → LiveKit WSS/WebRTC, GPU → 앱 Redis TLS, GPU → Spring HTTPS를 검증한다.
-- [ ] Spring과 GPU의 `STT_AGENT_NAME`, callback secret, contract version을 배포 설정에서 맞춘다.
+### E1. EC2 Python workspace와 서비스 생존성
 
-### Spring control plane
+권장 커밋: `feat: EC2 AI 서비스 실행 골격 구성`
 
-- [ ] `sessionId + agentName` unique/원자적 멱등성을 먼저 테스트로 고정한다.
-- [ ] LiveKit CreateDispatch adapter와 metadata serializer를 구현한다.
-- [ ] `POST /internal/v1/ai/live-agent-status`를 raw body 기반 HMAC 검증으로 구현한다.
-- [ ] timestamp 5분, event ID 멱등성, job owner, 허용 상태 전이와 terminal first-wins를 구현한다.
-- [ ] AI 실패를 라이브 미디어 상태와 분리해 자막만 degraded 처리한다.
+- [x] `ai-api`, `ai-worker`, `contracts` 디렉터리와 실행 서비스별 독립 dependency lock을 만든다.
+- [x] `ai-api`의 `/healthz`, `/readyz`와 종료 동작을 구현한다.
+- [x] `ai-worker`의 process startup, signal shutdown과 관리용 `/healthz`·`/readyz`를 구현한다.
+- [x] 환경변수 누락 시 운영 진입점이 fail-fast하도록 한다.
+- [x] 구조화 로그에 `service`, `event`, `correlation_id`, `duration_ms`, `error_code`를 통일한다.
+- [x] unit test와 Ruff가 두 서비스에서 독립적으로 통과한다.
 
-### Redis data plane
+완료 증거: 두 프로세스의 기동·정상 종료 로그, health/readiness 응답, 설정 실패 테스트.
 
-- [ ] `spring-live` consumer group을 만들고 `ai:captions:live`를 blocking read한다.
-- [ ] `eventId` 중복 제거와 `(sessionId, sequence)` 저장 제약을 구현한다.
-- [ ] delta의 선행 공백·문장부호를 변경하지 않고 append-only로 저장/전달한다.
-- [ ] `caption.stream.completed.lastSequence`까지 저장됐는지 확인하는 종료 조건을 구현한다.
-- [ ] consumer lag, pending, 처리 실패를 로그와 metric으로 노출한다.
+worker 관리 HTTP는 기본 `127.0.0.1:8011`이며 업무 API가 아니다. 컨테이너 probe가 pod/container
+주소로 접근해야 할 때만 host를 `0.0.0.0`으로 바꾸고 외부 ingress에는 노출하지 않는다. E4에서는
+`/readyz`가 RabbitMQ 연결과 consumer 준비 상태까지 함께 판정하도록 확장한다.
 
-### 종료
+### E2. 공유 계약과 테스트 fixture
 
-- [ ] Spring이 agent 입력 종료를 전달할 실제 방식과 timeout을 확정·구현한다. 현재 계약에는 의도만 있고 전송 구현이 없다.
-- [ ] flush 성공과 timeout 모두에서 Egress/room/core 종료가 계속되는 테스트를 작성한다.
-- [ ] `room_finished`, `egress_ended` webhook을 완료의 유일 조건이 아닌 재조정 신호로 처리한다.
+권장 커밋: `test: Java Python AI 연동 계약 고정`
 
-## 5. 로깅 규칙
+- [ ] `pptx.registered`, `pptx.deleted` envelope를 고정한다.
+- [ ] ingestion 결과 callback의 정상·실패 fixture와 HMAC 원문을 고정한다.
+- [ ] Q&A request와 `answer.delta|done|error` SSE fixture를 고정한다.
+- [ ] `caption.delta`, `caption.stream.completed` Redis fixture를 참조한다.
+- [ ] camelCase, contract version, ID·길이 제한과 오류 payload를 검증한다.
+- [ ] 계약을 변경하면 `docs/CONTRACT.md`와 Spring 측 fixture 변경 필요성을 명시한다.
 
-GPU와 같은 이름을 사용한다: `session_id`, `lesson_id`, `room_name`, `job_id`, `dispatch_id`,
-`correlation_id`, `event_id`, `state`, `sequence`, `redis_entry_id`, `duration_ms`, `error_code`.
+완료 증거: Python contract test와 Spring 담당자가 그대로 사용할 fixture 경로.
 
-- 사용자 요청부터 dispatch, callback, Redis 소비, FE push까지 `correlationId`를 유지한다.
-- callback 서명값·secret, LiveKit credential/token, Redis password는 기록하지 않는다.
-- 중복 callback/delta는 정상 멱등 사건으로 INFO 또는 metric 처리하고 stack trace를 남발하지 않는다.
-- terminal state 충돌, sequence gap, consumer lag, flush timeout은 WARN/ERROR와 metric을 함께 남긴다.
+### E3. PostgreSQL `ai` 스키마와 storage adapter
 
-## 6. TDD와 완료 증거
+권장 커밋: `feat: RAG 인덱스 저장 구조 구성`
 
-- dispatch: 동일 요청 동시 실행에도 CreateDispatch 1회인 repository/service 통합 테스트
-- callback: 공식 JSON raw bytes fixture로 서명, replay, payload, 멱등, 상태 전이 계약 테스트
-- Redis: 실제 Redis/Testcontainers로 group 분리, ACK, 재시작, 중복, gap, completed 테스트
-- 종료: 정상 flush, agent 실패, Redis 지연, callback 유실, Egress/webhook 순서 역전 테스트
-- API 계약 변경 시 `docs/CONTRACT.md`와 양쪽 fixture를 같은 커밋에서 갱신
+- [ ] pgvector extension과 `ai` schema migration을 만든다.
+- [ ] document/material version, chunk, embedding, ingestion job, model run을 정의한다.
+- [ ] active version은 하나만 검색되도록 DB 제약 또는 원자적 전환을 구현한다.
+- [ ] Python이 `core` schema에 쓰지 못하는 경계를 테스트한다.
+- [ ] 실제 PostgreSQL 기반 repository 통합 테스트를 작성한다.
 
-완료 보고에는 Spring 테스트 결과, migration/constraint, dispatch ID, callback 저장 row, Redis group/entry,
-FE에서 본 마지막 sequence, Egress/room 종료 시각을 남긴다.
+완료 증거: migration 적용 결과, 재적용 안전성, version 전환·rollback 테스트.
+
+### E4. PPTX ingestion worker
+
+권장 커밋: `feat: PPTX 자료 인덱싱 worker 구현`
+
+- [ ] RabbitMQ consumer, manual ACK, retry와 DLQ 정책을 구현한다.
+- [ ] MinIO/S3 object adapter와 크기·확장자·MIME 제한을 구현한다.
+- [ ] PPTX 텍스트·표·발표자 노트를 deterministic하게 추출한다.
+- [ ] chunk와 embedding을 생성하고 새 version에 저장한다.
+- [ ] 전체 성공 후 active version을 교체한다.
+- [ ] `jobId` 중복, 같은 material 재색인, 삭제, poison message를 검증한다.
+- [ ] Spring 결과 callback은 저장 commit 이후 호출하며 실패 상태를 구조화한다.
+
+완료 증거: 실제 RabbitMQ·MinIO·PostgreSQL 통합 테스트와 고정 최소 PPTX fixture.
+
+### E5. 실시간 자막 rolling context
+
+권장 커밋: `feat: 실시간 자막 RAG 문맥 소비`
+
+- [ ] `ai-rag-live` consumer group으로 `ai:captions:live`를 읽는다.
+- [ ] `sessionId`별 bounded context와 `contextTimeMs` 범위 검색을 구현한다.
+- [ ] 다른 session의 delta가 섞이지 않도록 격리한다.
+- [ ] 공백·문장부호, 중복 event, sequence gap, completed를 처리한다.
+- [ ] Redis 장애와 consumer 재시작 시 코어 기능을 막지 않는다.
+- [ ] lag, pending, dropped context를 metric으로 노출한다.
+
+완료 증거: 실제 Redis에서 `spring-live`와 독립적으로 같은 entry를 소비하는 통합 테스트.
+
+### E6. 근거 기반 Q&A SSE
+
+권장 커밋: `feat: 근거 기반 RAG 답변 스트리밍`
+
+- [ ] Spring 전용 S2S 인증과 lesson/session scope를 검증한다.
+- [ ] active PPTX version과 최근 자막 context를 함께 검색한다.
+- [ ] deterministic fake로 retrieval과 SSE 계약을 먼저 테스트한다.
+- [ ] `answer.delta`, `answer.done`, `answer.error`를 순서대로 발행한다.
+- [ ] PPTX page와 caption time range citation을 반환한다.
+- [ ] 근거 부족, DB/LLM timeout, 잘못된 scope, client disconnect를 검증한다.
+- [ ] cross-lesson/session data leakage 테스트를 필수로 둔다.
+
+완료 증거: Spring proxy와 공유 fixture를 사용한 end-to-end SSE 로그.
+
+### E7. EC2 배포와 운영 통합
+
+권장 커밋: `chore: EC2 AI 서비스 배포 구성`
+
+- [ ] `ai-api`와 `ai-worker` Docker image를 독립적으로 만든다.
+- [ ] RabbitMQ, PostgreSQL/pgvector, MinIO/S3, 앱 Redis 연결을 배포 설정에 주입한다.
+- [ ] internal API는 공인망에 노출하지 않고 Spring만 허용한다.
+- [ ] timeout, connection pool, retry/DLQ, graceful shutdown을 실제 컨테이너에서 검증한다.
+- [ ] secret이 image, Git, 로그에 포함되지 않는지 검사한다.
+- [ ] metric과 readiness를 운영 수집기에 연결한다.
+
+완료 증거: EC2 container 상태, readiness, queue/DB/Redis 연결, secret scan 결과.
+
+### E8. GPU·Spring 포함 통합 검증
+
+권장 커밋: `docs: EC2 AI 통합 검증 결과 기록`
+
+- [ ] GPU 자막이 앱 Redis에 들어오고 `ai-rag-live`가 같은 session 문맥을 만든다.
+- [ ] Spring 질문이 `ai-api` SSE를 거쳐 citation 포함 답변으로 돌아온다.
+- [ ] PPTX 등록 후 worker 처리 완료 전에는 구 version, 완료 후에는 새 version만 검색된다.
+- [ ] AI API·worker·Redis·RabbitMQ 중 하나가 실패해도 영상·채팅·자료 원본은 유지된다.
+- [ ] `correlationId`, `jobId`, `requestId`, `sessionId`, `materialId`로 전체 로그가 연결된다.
+
+## 6. 공통 TDD 규칙
+
+변경 순서는 `실패하는 계약/동작 테스트 → 최소 구현 → 리팩터링 → 실제 의존성 통합 smoke`다.
+
+| 경계 | 필수 테스트 |
+|---|---|
+| HTTP/SSE | 인증, 필드, 상태, event 순서, 취소, timeout |
+| RabbitMQ | manual ACK, 중복, retry, DLQ, poison message |
+| PostgreSQL | migration, transaction rollback, active version, scope 격리 |
+| Redis | consumer group 분리, 공백 보존, 중복, gap, session 격리 |
+| MinIO/S3 | object 없음, 크기/MIME 제한, 다운로드 중 실패 |
+| 모델 adapter | deterministic fake 계약 후 실제 모델 smoke |
+
+외부 의존성을 전부 mock한 테스트만으로 완료하지 않는다. PostgreSQL·Redis·RabbitMQ·MinIO는 최소 한
+경로에서 실제 컨테이너 통합 테스트를 통과해야 한다.
+
+## 7. 로깅과 관측성
+
+공통 필드는 snake_case로 통일한다.
+
+```text
+service, event, correlation_id, request_id, job_id, worker_id, session_id,
+lesson_id, material_id, content_version, redis_entry_id,
+duration_ms, retry_count, error_code
+```
+
+- 질문 원문, 전체 자막, PPTX 원문은 기본 INFO 로그에 남기지 않는다.
+- API key, JWT, callback signature, Redis/RabbitMQ password는 어떤 level에도 남기지 않는다.
+- 정상 중복은 INFO 또는 metric으로 처리하고 stack trace를 반복하지 않는다.
+- DLQ 이동, cross-scope 거부, active version 전환 실패, consumer lag는 WARN/ERROR와 metric을 함께 남긴다.
+- model ID/revision, prompt version, embedding version은 결과 재현에 필요한 범위로 기록한다.
+
+## 8. 보류·후속 범위
+
+- Markdown 정제 자막: 실시간 자막과 분리, 2주차 이후 재검토
+- 전문용어 후보·설명: indexing/Q&A 안정화 후 범위 확정
+- 이미지 OCR·표 이미지 해석·Vision ROI: MVP 이후
+- reranker와 score threshold 최적화: 고정 평가셋 확보 후
+- 질문·답변 영속 보존: 개인정보·보존 정책 확정 후
+- 자료의 라이브 중 변경: MVP에서는 금지, 후속 version pinning 설계
+- STT provider·GPU 공유 runtime·동시 room 용량: GPU 담당 범위
+
+## 9. 완료 보고 형식
+
+각 커밋 완료 보고에는 다음을 남긴다.
+
+- 커밋 ID와 변경한 실행 단위
+- Ruff·unit/contract/integration test 결과와 개수
+- 사용한 실제 dependency와 container 상태
+- 적용 migration/version
+- 대표 `jobId`·`requestId`·Redis entry 또는 SSE 종료 event
+- 완료하지 않은 항목과 다음 커밋 한 개
+
+다음 작업은 **E2: 공유 계약과 테스트 fixture**다. E1의 실행 기반 위에서 Java/Python 경계 payload를
+먼저 고정하고, 실제 PostgreSQL·RabbitMQ·RAG 기능은 뒤 단계에서 연결한다.
