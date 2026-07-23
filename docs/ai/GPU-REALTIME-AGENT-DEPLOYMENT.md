@@ -28,8 +28,6 @@ ai/realtime-agent/README.md
 다음 항목은 가져가거나 배포하지 않는다.
 
 ```text
-ai/app/                         # 구형 prototype — 현재 운영 진입점이 아님
-ai/pyproject.toml               # 구형 prototype 의존성
 ai/realtime-agent/.venv/
 ai/realtime-agent/.uv-cache/
 ai/realtime-agent/.pytest_cache/

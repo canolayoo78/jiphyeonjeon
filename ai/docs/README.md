@@ -25,7 +25,6 @@ ai/
 ├─ ai-worker/        # CP3 목표: RabbitMQ PPTX ingestion, 현재 미구현
 ├─ contracts/        # 목표: 서비스 간 schema/fixture, 현재 미구현
 ├─ experiments/      # 목표: 제품 import 밖 실험 코드, 현재 미구현
-├─ app/              # 이전 PoC; 신규 코드가 import하면 안 됨
 ├─ RAG/              # 이전 PoC; CP3에서 선별 이관 전까지 제품 완료로 간주하지 않음
 └─ docs/             # 담당자 작업·검증 문서
 ```
@@ -60,11 +59,9 @@ HTTP 응답 같은 완료 증거를 남겨야 한다.
 
 ## 현재 주의사항
 
-- `ai/docs/stt-app-overview.md`, `livekit-stt-api-notes.md`, `local-model-tuning-points.md`는 이전
-  `ai/app` PoC 경로와 raw LiveKit SDK를 설명한다. 현재 구현 판단에는 이 문서보다 본 가이드와
-  `ai/realtime-agent` 코드를 우선한다.
-- `ai/pyproject.toml`은 이전 PoC용이며 충돌 표식이 남아 있다. GPU 배포와 테스트는 반드시
-  `ai/realtime-agent/pyproject.toml`과 그 `uv.lock`을 사용한다.
+- 이전 `ai/app` PoC와 전용 설정·설명 문서는 M6에서 제거됐다. 과거 이관 근거는 ADR-0015에만
+  남기고 신규 코드는 `ai/realtime-agent`만 기준으로 판단한다.
+- GPU 배포와 테스트는 반드시 `ai/realtime-agent/pyproject.toml`과 그 `uv.lock`을 사용한다.
 - secret, 참가자 token, API key는 문서·로그·Git에 기록하지 않는다.
 
 ## 개발 착수 판단
@@ -79,11 +76,6 @@ EC2 담당자도 dispatch 멱등성, callback endpoint, Redis consumer를 바로
 
 ### 저장소 정리 상태
 
-`ai/pyproject.toml`과 `ai/.env.example`의 merge conflict는 해소됐다. 다만 구형 `ai/app`과
-`ai/CLAUDE.md`에는 충돌 표식과 raw SDK/FastAPI PoC 안내가 남아 있다. 이 경로는 제품 실행에
-사용하지 않으며 [EC2 마이그레이션 로드맵](EC2-MIGRATION-ROADMAP.md)의 legacy 삭제 대상으로
-관리한다.
-
-현재 제품 실행·테스트는 `ai/realtime-agent`만 기준으로 한다. 루트 `ai/README.md`,
-`ai/pyproject.toml`, `ai/uv.lock`은 legacy 제거 커밋 전까지 신규 담당자의 실행 안내나 dependency
-정본으로 사용하지 않는다. `ai/.env.example`에는 예시 키만 두고 실제 credential을 넣지 않는다.
+구형 `ai/app`, 전용 root dependency와 설명 문서는 제거됐다. 현재 제품 실행·테스트와
+`ai/README.md`는 `ai/realtime-agent`만 기준으로 한다. `ai/.env.example`에는 예시 키만 두고 실제
+credential을 넣지 않는다.

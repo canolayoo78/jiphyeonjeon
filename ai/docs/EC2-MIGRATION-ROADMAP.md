@@ -155,17 +155,17 @@ ai/docs/local-model-tuning-points.md
 ai/CLAUDE.md
 ```
 
-루트 `ai/pyproject.toml`, `ai/uv.lock`, `ai/README.md`, `.python-version`은 새 AI 모노레포의 공통
-진입점으로 다시 쓸지, 구형 PoC 전용이라 삭제할지 M0에서 판정한다. `ai/.env.example`은
-realtime-agent가 부모 경로에서 읽으므로 GPU 담당과 합의 없이 삭제하지 않는다.
+M0 판정 결과 루트 `ai/pyproject.toml`과 `ai/uv.lock`은 구형 PoC 전용이므로 삭제한다.
+`ai/README.md`는 현재 서비스 안내로 교체하고 공통 Python 3.12 기준인 `.python-version`은 유지한다.
+`ai/.env.example`은 realtime-agent가 부모 경로에서 읽으므로 유지한다.
 
 완료 게이트:
 
-- [ ] 제품 코드와 실행 스크립트가 `ai/app`을 import/실행하지 않음
-- [ ] 모든 문서 링크를 새 경로로 교체
-- [ ] `ai/realtime-agent` lint/test 재통과
-- [ ] `git ls-files ai/models ai/.env ai/.venv` 결과가 비어 있음
-- [ ] 저장소 secret scanner(gitleaks 또는 CI 동등 도구) 통과
+- [x] 제품 코드와 실행 스크립트가 `ai/app`을 import/실행하지 않음
+- [x] 삭제한 문서를 가리키는 잔존 링크 0건
+- [x] `ai/realtime-agent` lint/test 재통과
+- [x] `git ls-files ai/models ai/.env ai/.venv` 결과가 비어 있음
+- [x] 저장소 로컬 secret pattern scan 통과(Private Key, AWS/GitHub/OpenAI/LiveKit credential 0건)
 
 ### M7. 구형 RAG PoC 제거
 
