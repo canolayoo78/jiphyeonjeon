@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://liveclass.local/schemas/rag-answer-event.schema.json",
+  "title": "RagAnswerEvent",
+  "oneOf": [
+    {"$ref": "#/$defs/delta"},
+    {"$ref": "#/$defs/done"},
+    {"$ref": "#/$defs/insufficient"},
+    {"$ref": "#/$defs/error"}
+  ],
+  "$defs": {
+    "identifier": {"type": "string", "minLength": 1, "maxLength": 128},
+    "message": {"type": "string", "minLength": 1, "maxLength": 1000},
+    "delta": {
+      "type": "object", "additionalProperties": false, "required": ["event", "data"],
+      "properties": {"event": {"const": "answer.delta"}, "data": {"type": "object", "additionalProperties": false, "required": ["requestId", "text"], "properties": {"requestId": {"$ref": "#/$defs/identifier"}, "text": {"type": "string", "minLength": 1, "maxLength": 10000}}}}
+    },
+    "done": {
+      "type": "object", "additionalProperties": false, "required": ["event", "data"],
+      "properties": {"event": {"const": "answer.done"}, "data": {"type": "object", "additionalProperties": false, "required": ["requestId", "sources"], "properties": {"requestId": {"$ref": "#/$defs/identifier"}, "sources": {"type": "array", "minItems": 1, "items": {"oneOf": [{"$ref": "#/$defs/pptxSource"}, {"$ref": "#/$defs/captionSource"}]}}}}}
+    },
+    "insufficient": {
+      "type": "object", "additionalProperties": false, "required": ["event", "data"],
+      "properties": {"event": {"const": "answer.insufficient"}, "data": {"type": "object", "additionalProperties": false, "required": ["requestId", "message"], "properties": {"requestId": {"$ref": "#/$defs/identifier"}, "message": {"$ref": "#/$defs/message"}}}}
+    },
+    "error": {
+      "type": "object", "additionalProperties": false, "required": ["event", "data"],
+      "properties": {"event": {"const": "answer.error"}, "data": {"type": "object", "additionalProperties": false, "required": ["requestId", "code", "message", "retryable"], "properties": {"requestId": {"$ref": "#/$defs/identifier"}, "code": {"type": "string", "minLength": 1, "maxLength": 128}, "message": {"$ref": "#/$defs/message"}, "retryable": {"type": "boolean"}}}}
+    },
+    "pptxSource": {
+      "type": "object", "additionalProperties": false, "required": ["type", "materialId", "page"],
+      "properties": {"type": {"const": "PPTX"}, "materialId": {"type": "integer", "minimum": 1}, "page": {"type": "integer", "minimum": 1}}
+    },
+    "captionSource": {
+      "type": "object", "additionalProperties": false, "required": ["type", "sessionId", "startMs", "endMs"],
+      "properties": {"type": {"const": "CAPTION"}, "sessionId": {"$ref": "#/$defs/identifier"}, "startMs": {"type": "integer", "minimum": 0}, "endMs": {"type": "integer", "minimum": 0}}
+    }
+  }
+}

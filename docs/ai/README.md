@@ -1,6 +1,6 @@
 # Python AI 기능 문서
 
-> 정본 아키텍처: [ARCHITECTURE.md](../ARCHITECTURE.md) · 공유 계약: [CONTRACT.md](../CONTRACT.md) · 상세 연동 초안: [AI-BACKEND-INTEGRATION.md](AI-BACKEND-INTEGRATION.md)
+> 정본 아키텍처: [ARCHITECTURE.md](../ARCHITECTURE.md) · 공유 계약: [CONTRACT.md](../CONTRACT.md) · 연동 설명과 후속 후보: [AI-BACKEND-INTEGRATION.md](AI-BACKEND-INTEGRATION.md)
 
 이 디렉터리는 Python AI가 **왜, 언제, 무엇을 처리하는지** 정의한다. 서비스 간 payload와 상태코드는 이곳에서 새로 확정하지 않는다. 공유 경계를 바꾸는 내용은 `CONTRACT.md`와 ADR이 정본이고, 이 문서는 그 계약을 사용해 Python 내부 책임·처리 규칙·실패 동작·완료 조건을 설명한다.
 
@@ -25,13 +25,13 @@ Python AI는 FastAPI 한 프로세스가 아니다.
 
 1. [ARCHITECTURE.md](../ARCHITECTURE.md): 제품과 서비스 책임
 2. [CONTRACT.md](../CONTRACT.md): 여러 팀이 함께 지켜야 하는 확정 계약
-3. [AI-BACKEND-INTEGRATION.md](AI-BACKEND-INTEGRATION.md): Java↔Python 상세 제안
+3. [AI-BACKEND-INTEGRATION.md](AI-BACKEND-INTEGRATION.md): Java↔Python 구현 설명과 후속 후보
 4. [LiveKit named-agent dispatch 흐름](references/LIVEKIT-NAMED-AGENT-DISPATCH-FLOW.md): `agentName` 등록·dispatch·job 할당의 기술 참고
 5. [공유 STT GPU runtime 설계·실험 계획](references/SHARED-STT-GPU-RUNTIME.md): 로컬 모델의 방별 격리·batching·용량 검증
 6. 이 디렉터리의 기능 문서: Python 처리 규칙과 인수 조건
 7. 코드와 테스트: 실제 구현 증거
 
-기술 참고 문서는 SDK 동작을 풀어 설명하는 비정본 문서다. 서로 다르면 위 순서에서 더 앞선 정본 문서를 우선한다. 상세 제안을 채택해 공유 계약이 바뀌면 같은 변경에서 `CONTRACT.md`, 관련 ADR, 양쪽 계약 테스트를 갱신한다.
+기술 참고 문서는 SDK 동작을 풀어 설명하는 비정본 문서다. 서로 다르면 위 순서에서 더 앞선 정본 문서를 우선한다. 후속 후보를 채택해 공유 계약이 바뀌면 같은 변경에서 `CONTRACT.md`, 관련 ADR, 양쪽 계약 테스트를 갱신한다.
 
 ## 3. 기능 지도
 

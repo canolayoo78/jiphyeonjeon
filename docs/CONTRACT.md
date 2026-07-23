@@ -31,10 +31,26 @@
 ## 3. 내부 계약 (확정 인터페이스)
 
 ### 3-1. Spring → AI 배치 잡 (RabbitMQ)
-잡 envelope: `{ jobId, idempotencyKey, tenantId, courseId, lessonId, taskType, inputRefs, policy, contractVersion, correlationId }`. taskType: `PPTX_PARSE|EMBED|CANDIDATE_GEN|STT_2PASS`. (라이브 STT는 배치 아님 — Redis Streams §3-3. 트랜스코드는 없음 — VOD=Egress 녹화, [decisions/songjeongki/0010](decisions/songjeongki/0010-self-host-vod.md)) **outbox**로 발행 신뢰성, 실패는 **DLQ**.
+
+PPTX MVP 잡 envelope는
+`{ contractVersion, jobId, idempotencyKey, taskType, tenantId, courseId, lessonId, materialId, materialVersion, inputRef, correlationId }`를 사용한다.
+
+- `taskType`: `MATERIAL_INDEX|MATERIAL_DELETE`. 다운로드·파싱·청킹·임베딩은 `MATERIAL_INDEX` 한 job의 worker 내부 stage이며 별도 RabbitMQ job으로 쪼개지 않는다.
+- `inputRef`: `{ bucket, objectKey }`. index와 delete 모두 필수다. delete worker가 object storage 원본과 해당 material의 AI index를 함께 제거하므로 Spring은 원본을 먼저 삭제하지 않는다.
+- `materialVersion`: 같은 material의 재등록·삭제 순서 역전을 거부하기 위한 단조 증가 version이다.
+- Spring은 outbox로 발행 신뢰성을 보장하고 AI worker는 `idempotencyKey`를 멱등 처리한다. 처리 실패는 retry 정책을 거쳐 DLQ로 보낸다.
+- 라이브 STT는 배치가 아니며 Redis Streams §3-3을 사용한다. 트랜스코드는 없고 VOD는 Egress 녹화다.
 
 ### 3-2. AI → Spring callback (HTTP, 서명)
-배치 결과는 `{ eventId, eventType, jobId, lessonId, status, outputs }`를 사용한다. eventType 예: `LESSON_AI_READY`. Spring은 `eventId`로 중복 제거(멱등), 산출물을 ai schema에 두고 강사 게시 시 core로 반영한다. PPTX ingestion의 MVP 결과 transport도 이 callback이며 RabbitMQ 결과 event는 후속 확장이다.
+
+PPTX ingestion 결과는 `POST /internal/v1/ai/jobs/status`로 보고하며
+`{ contractVersion, eventId, eventType: "AI_JOB_STATUS", jobId, lessonId, materialId, materialVersion, status, occurredAt, error? }`를 사용한다.
+
+- `status`: `SUCCEEDED|FAILED`만 사용한다. 진행률 callback은 MVP에서 보내지 않는다.
+- `error`: 실패일 때만 `{ code, message, retryable }`를 포함하고 성공 payload에는 금지한다.
+- chunk/embedding ID, 처리 개수, bucket/objectKey는 Spring이 소비하지 않으므로 결과에 넣지 않는다.
+- Spring은 `eventId`로 callback을 멱등 처리하고 현재 material version과 다른 늦은 결과가 공식 상태를 되돌리지 못하게 한다.
+- PPTX ingestion의 MVP 결과 transport는 서명 HTTP callback이며 RabbitMQ 결과 event는 후속 확장이다.
 
 라이브 Agent의 readiness·종료·실패도 동일한 서명 HTTP callback transport를 사용한다.
 
@@ -44,6 +60,9 @@
 - `error`: 실패일 때만 `{ code, message, retryable }`
 - headers: `Idempotency-Key=<eventId>`, `X-Correlation-Id`, `X-LiveClass-Timestamp=<epochSeconds>`, `X-LiveClass-Signature=v1=<hexHmacSha256>`
 - 서명 원문: UTF-8 bytes의 `timestamp + "." + rawRequestBody`, 공유 secret은 `AI_CALLBACK_SECRET`
+
+PPTX 결과 callback도 동일한 `Idempotency-Key`, `X-Correlation-Id`, timestamp, HMAC header와 5분
+replay 제한을 사용한다.
 
 Spring은 timestamp 허용 오차를 5분으로 제한하고 constant-time signature 비교 후 `eventId`를 멱등 처리한다. 시작 명령은 계속 §3-5의 LiveKit explicit dispatch가 담당한다.
 같은 `jobId`에서 서로 다른 terminal callback이 도착하면 Spring이 먼저 저장한 `SUCCEEDED` 또는 `FAILED`가 최종 상태다. 이후 반대 terminal event는 감사 로그와 event 멱등 기록만 남기고 상태를 뒤집지 않는다.
@@ -79,6 +98,17 @@ Spring은 timestamp 허용 오차를 5분으로 제한하고 constant-time signa
 - degraded: matching agent가 없거나 AI가 실패해도 영상·채팅·종료 경로는 유지
 
 라이브 종료도 Spring이 결정한다. Spring은 `POST /live-sessions/{id}/end` 처리에서 업무 상태를 `ENDING`으로 전이하고 Python에 입력 종료를 요청한다. Python은 남은 delta를 flush한 뒤 `caption.stream.completed`를 발행한다. Java가 `lastSequence`까지 저장·ACK한 것을 확인한 다음 Egress 종료와 LiveKit `DeleteRoom`을 수행하고, room 부재를 확인하면 `ENDED`로 전이한다. flush는 bounded timeout을 두며 timeout 시 누락 가능 범위를 기록하고 코어 종료는 계속한다. `room_finished`와 `egress_ended` webhook은 Spring의 확인·재조정용 보조 신호다.
+
+### 3-6. Spring → ai-api 근거 기반 Q&A (HTTP + SSE)
+
+- 내부 endpoint: `POST /internal/v1/rag/answers:stream`
+- 인증: Spring 전용 S2S bearer token. 브라우저는 ai-api를 직접 호출하지 않는다.
+- request: `{ requestId, lessonId, sessionId, question, contextTimeMs }`. ROI 이미지는 MVP에서 제외한다.
+- stream은 `answer.delta`를 0회 이상 보낸 뒤 terminal event를 정확히 하나 보낸다.
+- terminal event: 근거 있는 정상 완료 `answer.done`, 강의 근거 부족 `answer.insufficient`, 기술 실패 `answer.error`.
+- `answer.done.sources`: PPTX는 `{ type: "PPTX", materialId, page }`, 자막은 `{ type: "CAPTION", sessionId, startMs, endMs }`.
+- `answer.error`: `{ requestId, code, message, retryable }`. 내부 예외나 credential을 노출하지 않는다.
+- terminal event 뒤 추가 event를 보내지 않으며 Spring 연결 종료 시 retrieval·LLM 작업을 취소한다.
 
 ## 4. 스키마 소유권 (공동수정 금지)
 - `core` = Spring 단독 쓰기, `ai` = Python 단독 쓰기. AI 후보(ai)→강사 게시→core read model. 상세: [ARCHITECTURE.md](ARCHITECTURE.md) 도메인 모델.

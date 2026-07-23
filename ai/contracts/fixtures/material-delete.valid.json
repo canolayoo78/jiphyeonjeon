@@ -1,0 +1,1 @@
+{"contractVersion":"1","jobId":"job-delete-1","idempotencyKey":"material-123-v2-delete","taskType":"MATERIAL_DELETE","tenantId":"tenant-1","courseId":10,"lessonId":20,"materialId":123,"materialVersion":2,"inputRef":{"bucket":"lecture-materials","objectKey":"lessons/20/materials/123.pptx"},"correlationId":"correlation-delete-1"}

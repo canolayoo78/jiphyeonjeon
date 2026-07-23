@@ -1,0 +1,6 @@
+{
+  "timestamp": "1784788800",
+  "secret": "fixture-secret",
+  "rawBody": "{\"contractVersion\":\"1\",\"eventId\":\"event-status-1\",\"eventType\":\"AI_JOB_STATUS\",\"jobId\":\"job-index-1\",\"lessonId\":20,\"materialId\":123,\"materialVersion\":1,\"status\":\"SUCCEEDED\",\"occurredAt\":\"2026-07-23T04:00:00Z\"}",
+  "expectedSignature": "v1=b90eb5f05a648c7dfdb4304da9116adacbab69ef5a8ea4d20640ac180643a19d"
+}

@@ -10,8 +10,8 @@ last_updated: "2026-07-21"
 triggers:
   - "Spring 내부 HTTP + SSE"
 contracts:
-  - "CONTRACT.md §2 AI"
-  - "AI-BACKEND-INTEGRATION.md §3-3, §4-1 (상세 제안)"
+  - "CONTRACT.md §3-6"
+  - "AI-BACKEND-INTEGRATION.md §3-3, §4-1 (구현 설명)"
 related_decisions:
   - "songjeongki ADR-0005"
   - "songjeongki ADR-0006"
@@ -21,7 +21,7 @@ related_decisions:
 
 # 근거 기반 Q&A 스트리밍
 
-> 기능 목록: [README.md](../README.md) · 상세 제안: [질문](../AI-BACKEND-INTEGRATION.md#3-3-챗봇-질문), [SSE](../AI-BACKEND-INTEGRATION.md#4-1-챗봇-sse) · 서비스 경계: [songjeongki ADR-0011](../../decisions/songjeongki/0011-ai-three-services.md)
+> 기능 목록: [README.md](../README.md) · 정본 계약: [CONTRACT §3-6](../../CONTRACT.md#3-6-spring--ai-api-rag-qa-http--sse) · 구현 설명: [질문](../AI-BACKEND-INTEGRATION.md#3-3-챗봇-질문), [SSE](../AI-BACKEND-INTEGRATION.md#4-1-챗봇-sse) · 서비스 경계: [songjeongki ADR-0011](../../decisions/songjeongki/0011-ai-three-services.md)
 
 ## 1. 기능 경계
 
@@ -48,12 +48,12 @@ related_decisions:
 
 | 구분 | 내용 | 계약 |
 |---|---|---|
-| Trigger | 권한 검증을 끝낸 Spring의 internal HTTP 요청 | MVP 초안: `POST /internal/v1/rag/answers:stream` |
-| Input | request 식별자, lesson/session scope, 질문, 현재 세션 시각, 선택 ROI | [연동 초안 §3-3](../AI-BACKEND-INTEGRATION.md#3-3-챗봇-질문) |
+| Trigger | 권한 검증을 끝낸 Spring의 internal HTTP 요청 | `POST /internal/v1/rag/answers:stream` |
+| Input | request 식별자, lesson/session scope, 질문, 현재 세션 시각. ROI는 MVP 제외 | [CONTRACT §3-6](../../CONTRACT.md#3-6-spring--ai-api-rag-qa-http--sse) |
 | Output | 답변 조각, 사용 근거, 정상/근거 부족/오류 종료 | [연동 초안 §4-1](../AI-BACKEND-INTEGRATION.md#4-1-챗봇-sse) |
-| Completion | 정확히 하나의 정상·근거 부족·오류 종료 의미가 전달됨 | 아래 MVP 초안을 구현 전 `CONTRACT.md`에 고정 |
+| Completion | 정확히 하나의 `answer.done|answer.insufficient|answer.error` 전달 | [CONTRACT §3-6](../../CONTRACT.md#3-6-spring--ai-api-rag-qa-http--sse) |
 
-### MVP 계약 초안
+### MVP 확정 계약
 
 - 내부 경로: `POST /internal/v1/rag/answers:stream`, `Accept: text/event-stream`, S2S bearer token 사용
 - 입력: `requestId`, `lessonId`, `sessionId`, `question`, `contextTimeMs`; ROI는 MVP에서 제외
@@ -132,7 +132,7 @@ Q&A 장애는 라이브 영상·채팅·자막과 다시보기 재생을 중단�
 
 ## 6. 완료 조건
 
-- [ ] internal endpoint, S2S JWT, request와 SSE event가 `CONTRACT.md`에 확정돼 있다.
+- [x] internal endpoint, S2S 인증, request와 SSE event가 `CONTRACT.md`에 확정돼 있다.
 - [ ] Spring proxy와 Python producer의 계약 테스트가 통과한다.
 - [ ] cross-lesson/session data leakage 테스트가 통과한다.
 - [ ] 정상 답변, 근거 부족, DB/LLM timeout, client disconnect, 잘못된 scope를 검증한다.
@@ -143,7 +143,7 @@ Q&A 장애는 라이브 영상·채팅·자막과 다시보기 재생을 중단�
 
 | 항목 | 선택지/질문 | 결정 위치 |
 |---|---|---|
-| internal API/SSE 정본화 | 위 MVP 초안을 `CONTRACT.md`에 반영하고 Spring과 fixture 고정 | 구현 착수 전 계약 변경 |
+| internal API/SSE 정본화 | **확정:** `CONTRACT.md §3-6`과 공유 fixture를 사용 | 계약 변경 시 공동 수정 |
 | context window | 최초 기본값은 `contextTimeMs` 이전 5분, 실측 후 조정 | 후속 평가 ADR |
 | retrieval | 최초 기본값: vector top-k 8, score threshold는 평가셋으로 조정, reranker 없음 | 후속 평가 ADR |
 | 자료 변경 | 라이브 중 변경 금지 전제를 해제할 때 질문 시작 active version pinning·구 version 보존·재색인 완료 전환을 설계 | 후속 데이터 ADR |

@@ -1,0 +1,1 @@
+{"contractVersion":"1","jobId":"job-index-1","idempotencyKey":"material-123-v1-index","taskType":"MATERIAL_INDEX","tenantId":"tenant-1","courseId":10,"lessonId":20,"materialId":123,"materialVersion":1,"inputRef":{"bucket":"lecture-materials","objectKey":"lessons/20/materials/123.pptx"},"correlationId":"correlation-index-1"}

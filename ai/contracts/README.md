@@ -1,10 +1,13 @@
 # AI service contracts
 
-Java와 Python AI 서비스가 같은 payload를 검증하기 위한 schema와 fixture의 위치다.
+Java와 Python AI 서비스가 같은 payload를 검증하기 위한 schema와 fixture를 둔다.
+`docs/CONTRACT.md`가 사람을 위한 정본이며 이 디렉터리는 계약을 실행 가능하게 검증하는 E2 산출물이다.
 
-- `schemas/`: 공유 경계를 정본화한 machine-readable schema
-- `fixtures/`: 정상, 오류, 중복, 경계값 payload
+- `schemas/`: 공유 경계를 정의한 JSON Schema Draft 2020-12
+- `fixtures/`: Spring과 Python이 함께 검증할 대표 payload
+- material job: `MATERIAL_INDEX|MATERIAL_DELETE`; 두 작업 모두 원본 위치 `inputRef` 필수
+- job status: 성공 또는 실패 terminal callback만 허용하며 실패에만 `error` 필수
+- RAG Q&A: 요청과 `answer.delta|done|insufficient|error` SSE event 검증
 
-E1에서는 디렉터리의 책임만 고정한다. 실제 계약 파일은 E2에서 `docs/CONTRACT.md`와
-`docs/ai/AI-BACKEND-INTEGRATION.md`를 기준으로 추가하며, Python 서비스의 업무 코드를 이 경로에
-넣지 않는다.
+RabbitMQ exchange/queue/routing key와 retry/DLQ는 E4에서 확정한다. schema 변경은 정본 문서와 fixture,
+`ai-api`·`ai-worker` 계약 테스트를 같은 커밋에서 함께 바꾼다.

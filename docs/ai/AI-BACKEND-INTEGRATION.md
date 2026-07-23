@@ -1,11 +1,9 @@
-# Java Backend ↔ Python AI 연동 명세 (MVP 초안)
+# Java Backend ↔ Python AI 연동 명세
 
 > 상위 계약: [CONTRACT.md](../CONTRACT.md) · 아키텍처: [ARCHITECTURE.md](../ARCHITECTURE.md) · [Python AI 기능 문서](README.md)
 >
-> **상태: Draft** — 단, §3-4·§3-5의 라이브 agent 시작·종료 경계는
-> [canola ADR-0011](../decisions/canola/0011-live-agent-dispatch-lifecycle.md)과
-> `CONTRACT.md §3-5`로 채택했다. 나머지는 Java/Python 담당자 합의 후 정본과 양쪽
-> 계약 테스트에 반영한다.
+> **상태:** `CONTRACT.md`에 반영된 material, Q&A, 자막, 라이브 agent 경계는 확정이다.
+> 이 문서에서 명시적으로 후속 후보라 표시한 progress, ROI, 정제 자막만 draft다.
 
 Python 내부 구현은 제외하고 Java Backend와 Python AI 사이의 최소 입출력만 정의한다.
 
@@ -35,23 +33,31 @@ Python 내부 구현은 제외하고 Java Backend와 Python AI 사이의 최소 
 
 ```json
 {
+  "contractVersion": "1",
   "jobId": "job-uuid",
-  "eventType": "pptx.registered",
+  "idempotencyKey": "material-123-v1-index",
+  "taskType": "MATERIAL_INDEX",
+  "tenantId": "tenant-1",
+  "courseId": 10,
   "lessonId": 20,
   "materialId": 123,
-  "bucket": "lecture-materials",
-  "objectKey": "lessons/20/materials/123.pptx"
+  "materialVersion": 1,
+  "inputRef": {
+    "bucket": "lecture-materials",
+    "objectKey": "lessons/20/materials/123.pptx"
+  },
+  "correlationId": "correlation-uuid"
 }
 ```
 
 | Key | 의미 |
 |---|---|
 | `jobId` | 작업 고유 ID. 중복 처리 방지와 진행 상태 연결에 사용 |
-| `eventType` | 이벤트 종류. 등록은 항상 `pptx.registered` |
+| `taskType` | 등록·재등록은 항상 `MATERIAL_INDEX` |
 | `lessonId` | 자료가 속한 강의 ID. RAG 검색 범위로 사용 |
 | `materialId` | Java가 발급한 자료 ID. 재등록·삭제 기준 |
-| `bucket` | PPTX가 저장된 MinIO bucket |
-| `objectKey` | bucket 내부 PPTX 경로 |
+| `inputRef` | PPTX가 저장된 MinIO `bucket + objectKey` |
+| `materialVersion` | 같은 자료의 늦은 작업이 최신 상태를 덮지 못하게 하는 단조 증가 버전 |
 
 - AI는 `jobId` 중복을 무시한다.
 - 같은 `materialId`가 다시 등록되면 기존 임베딩을 교체한다.
@@ -59,25 +65,37 @@ Python 내부 구현은 제외하고 Java Backend와 Python AI 사이의 최소 
 
 ### 3-2. PPTX 삭제 이벤트
 
-Java에서 자료가 삭제된 후 RabbitMQ로 발행한다.
+Spring이 자료를 삭제 예정 상태로 전환한 뒤 RabbitMQ로 발행한다. 원본 객체를 먼저 삭제하지 않는다.
 
 ```json
 {
+  "contractVersion": "1",
   "jobId": "job-uuid",
-  "eventType": "pptx.deleted",
+  "idempotencyKey": "material-123-v2-delete",
+  "taskType": "MATERIAL_DELETE",
+  "tenantId": "tenant-1",
+  "courseId": 10,
   "lessonId": 20,
-  "materialId": 123
+  "materialId": 123,
+  "materialVersion": 2,
+  "inputRef": {
+    "bucket": "lecture-materials",
+    "objectKey": "lessons/20/materials/123.pptx"
+  },
+  "correlationId": "correlation-uuid"
 }
 ```
 
 | Key | 의미 |
 |---|---|
 | `jobId` | 작업 고유 ID. 중복 처리 방지와 처리 결과 연결에 사용 |
-| `eventType` | 이벤트 종류. 삭제는 항상 `pptx.deleted` |
+| `taskType` | 삭제는 항상 `MATERIAL_DELETE` |
 | `lessonId` | 자료가 속했던 강의 ID |
 | `materialId` | 삭제할 문서·chunk·embedding을 찾는 기준 |
+| `inputRef` | worker가 삭제할 원본의 MinIO `bucket + objectKey` |
+| `materialVersion` | 재등록·삭제 순서 역전을 막는 단조 증가 버전 |
 
-AI는 해당 `materialId`에서 생성한 문서·chunk·embedding을 삭제한다.
+AI worker는 `inputRef`의 원본 객체와 해당 `materialId`에서 파생된 모든 문서·chunk·embedding을 삭제한다. `materialVersion`은 삭제 범위가 아니라 늦게 도착한 작업의 순서를 판정하는 값이다. 두 대상의 삭제가 끝나야 `SUCCEEDED` callback을 보내며, Spring은 그 callback을 받은 뒤 자료의 공식 삭제 상태를 확정한다. 부분 실패 재처리를 위해 두 삭제는 모두 멱등해야 한다.
 
 ### 3-3. 챗봇 질문
 
@@ -94,8 +112,7 @@ Authorization: Bearer <internalServiceToken>
   "lessonId": 20,
   "sessionId": "session-uuid",
   "question": "방금 무슨 내용이었어?",
-  "contextTimeMs": 615000,
-  "roiImage": null
+  "contextTimeMs": 615000
 }
 ```
 
@@ -106,9 +123,10 @@ Authorization: Bearer <internalServiceToken>
 | `sessionId` | 자막 검색 범위가 되는 실제 라이브 세션 ID |
 | `question` | 사용자가 입력한 질문 원문 |
 | `contextTimeMs` | 질문 당시 플레이어 위치. "방금" 문맥 검색 기준 |
-| `roiImage` | 선택한 이미지 참조. 이미지가 없으면 `null` |
 
-ROI 이미지가 있으면 다음 형태로 보낸다.
+#### 후속 ROI 입력 후보
+
+MVP에서는 아래 값을 보내지 않는다. ROI 기능을 다시 채택할 때 별도 크기·MIME·보존 계약과 함께 검토할 후보 형식이다.
 
 ```json
 {
@@ -126,7 +144,7 @@ ROI 이미지가 있으면 다음 형태로 보낸다.
 
 - `contextTimeMs`는 질문 시점의 실제 플레이어 위치다.
 - Java는 `contextTimeMs`가 라이브 또는 녹화 시간 범위 안인지 검증한다.
-- ROI 이미지가 없으면 `roiImage`는 `null`이다.
+- ROI 이미지 입력은 MVP 요청 schema에 허용하지 않는다.
 
 ### 3-4. 라이브 agent 명시 dispatch
 
@@ -299,7 +317,7 @@ event: answer.delta
 data: {"requestId":"request-uuid","text":"방금은 RAG의 검색 과정을"}
 
 event: answer.done
-data: {"requestId":"request-uuid","sources":[{"type":"CAPTION","startMs":550000,"endMs":590000}]}
+data: {"requestId":"request-uuid","sources":[{"type":"CAPTION","sessionId":"session-uuid","startMs":550000,"endMs":590000}]}
 ```
 
 | Event/Key | 의미 |
@@ -311,8 +329,15 @@ data: {"requestId":"request-uuid","sources":[{"type":"CAPTION","startMs":550000,
 | `requestId` | 원래 질문과 SSE 응답을 연결하는 ID |
 
 자막 근거의 `startMs/endMs`는 해당 구간으로 이동할 때 사용한다. PPTX 근거는
-`{"type":"PPTX","materialId":123,"page":4}` 형태로 보낸다. 실패하면 `answer.done`
-대신 다음 이벤트로 종료한다.
+`{"type":"PPTX","materialId":123,"page":4}` 형태로 보낸다. 강의 근거를 찾지 못한 경우는
+기술 실패가 아니므로 다음 terminal event로 종료한다.
+
+```text
+event: answer.insufficient
+data: {"requestId":"request-uuid","message":"강의에서 답변 근거를 찾지 못했습니다."}
+```
+
+기술 실패는 다음 terminal event로 종료한다.
 
 | Source Key | 의미 |
 |---|---|
@@ -322,13 +347,15 @@ data: {"requestId":"request-uuid","sources":[{"type":"CAPTION","startMs":550000,
 
 ```text
 event: answer.error
-data: {"requestId":"request-uuid","message":"답변 생성에 실패했습니다."}
+data: {"requestId":"request-uuid","code":"MODEL_TIMEOUT","message":"답변 생성에 실패했습니다.","retryable":true}
 ```
 
 | Key | 의미 |
 |---|---|
 | `requestId` | 실패한 질문 ID |
+| `code` | 안정적인 기계 판독용 오류 코드 |
 | `message` | Java 또는 FE에 전달할 오류 설명 |
+| `retryable` | 새 `requestId`로 재시도 가능한 오류인지 여부 |
 
 ### 4-2. 자막 Redis Streams
 
@@ -449,7 +476,32 @@ Java: XACK ai:captions:refined spring-refined <entryId>
 
 ### 4-3. PPTX 처리 상태·결과
 
-아래 RabbitMQ `material.status` 설계는 durable 결과 재소비가 필요할 때 도입할 **후속 후보**다. MVP에서 AI는 `CONTRACT.md §3-2`의 서명 HTTP callback으로 성공·실패를 Spring에 보고한다.
+MVP에서 AI는 `POST /internal/v1/ai/jobs/status` 서명 HTTP callback으로 성공·실패 terminal 상태만 Spring에 보고한다.
+
+```json
+{
+  "contractVersion": "1",
+  "eventId": "event-status-1",
+  "eventType": "AI_JOB_STATUS",
+  "jobId": "job-uuid",
+  "lessonId": 20,
+  "materialId": 123,
+  "materialVersion": 1,
+  "status": "FAILED",
+  "occurredAt": "2026-07-23T04:01:00Z",
+  "error": {
+    "code": "OBJECT_NOT_FOUND",
+    "message": "자료 원본을 찾을 수 없습니다.",
+    "retryable": false
+  }
+}
+```
+
+성공 payload에는 `error`를 넣지 않고 실패 payload에는 반드시 넣는다. 처리 개수, stage, progress,
+bucket/objectKey, chunk ID는 Spring이 소비하지 않으므로 callback에 넣지 않는다. callback은 라이브
+상태와 동일한 HMAC header와 5분 replay 제한을 사용한다.
+
+아래 RabbitMQ `material.status` 설계는 durable 결과 재소비와 진행률이 필요할 때 도입할 **후속 후보**이며 MVP payload가 아니다.
 
 ```json
 {

@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://liveclass.local/schemas/rag-answer-request.schema.json",
+  "title": "RagAnswerRequest",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["requestId", "lessonId", "sessionId", "question", "contextTimeMs"],
+  "properties": {
+    "requestId": {"type": "string", "minLength": 1, "maxLength": 128},
+    "lessonId": {"type": "integer", "minimum": 1},
+    "sessionId": {"type": "string", "minLength": 1, "maxLength": 128},
+    "question": {"type": "string", "minLength": 1, "maxLength": 4000},
+    "contextTimeMs": {"type": "integer", "minimum": 0}
+  }
+}

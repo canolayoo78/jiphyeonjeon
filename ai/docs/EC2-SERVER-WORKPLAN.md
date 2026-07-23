@@ -70,7 +70,7 @@ ai/
 
 ```text
 Spring: MinIO/S3 업로드 완료
-→ RabbitMQ pptx.registered
+→ RabbitMQ MATERIAL_INDEX
 → ai-worker: envelope와 jobId 멱등 검증
 → objectKey로 PPTX 다운로드
 → PPTX가 직접 제공하는 텍스트·표·발표자 노트 추출
@@ -83,7 +83,7 @@ Spring: MinIO/S3 업로드 완료
 - 같은 `jobId` 재전달은 중복 처리하지 않는다.
 - 같은 `materialId` 재등록은 기존 active version을 처리 중간에 지우지 않는다.
 - 실패한 새 version은 검색 대상이 되지 않는다.
-- `pptx.deleted`는 해당 material의 active 검색 데이터를 제거하거나 비활성화한다.
+- `MATERIAL_DELETE`는 `inputRef` 원본 객체와 해당 material에서 파생된 모든 AI index를 멱등 삭제한다.
 - 이미지 OCR·vision, 임의 PDF 변환, 직접 업로드 UI는 MVP에서 제외한다.
 
 ### 3.2 실시간 자막의 RAG 문맥 소비
@@ -165,12 +165,12 @@ worker 관리 HTTP는 기본 `127.0.0.1:8011`이며 업무 API가 아니다. 컨
 
 권장 커밋: `test: Java Python AI 연동 계약 고정`
 
-- [ ] `pptx.registered`, `pptx.deleted` envelope를 고정한다.
-- [ ] ingestion 결과 callback의 정상·실패 fixture와 HMAC 원문을 고정한다.
-- [ ] Q&A request와 `answer.delta|done|error` SSE fixture를 고정한다.
-- [ ] `caption.delta`, `caption.stream.completed` Redis fixture를 참조한다.
-- [ ] camelCase, contract version, ID·길이 제한과 오류 payload를 검증한다.
-- [ ] 계약을 변경하면 `docs/CONTRACT.md`와 Spring 측 fixture 변경 필요성을 명시한다.
+- [x] `MATERIAL_INDEX`, `MATERIAL_DELETE` envelope를 고정한다.
+- [x] ingestion 결과 callback의 정상·실패 fixture와 HMAC 원문을 고정한다.
+- [x] Q&A request와 `answer.delta|done|insufficient|error` SSE fixture를 고정한다.
+- [x] `caption.delta`, `caption.stream.completed` Redis fixture를 참조한다.
+- [x] camelCase, contract version, ID·길이 제한과 오류 payload를 검증한다.
+- [x] 계약을 변경하면 `docs/CONTRACT.md`와 Spring 측 fixture 변경 필요성을 명시한다.
 
 완료 증거: Python contract test와 Spring 담당자가 그대로 사용할 fixture 경로.
 

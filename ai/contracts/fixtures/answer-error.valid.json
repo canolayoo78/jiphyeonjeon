@@ -1,0 +1,1 @@
+{"event":"answer.error","data":{"requestId":"request-3","code":"MODEL_TIMEOUT","message":"답변 생성에 실패했습니다.","retryable":true}}

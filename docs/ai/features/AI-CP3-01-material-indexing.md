@@ -11,7 +11,7 @@ triggers:
   - "RabbitMQ material job"
 contracts:
   - "CONTRACT.md §3-1, §3-2"
-  - "AI-BACKEND-INTEGRATION.md §3-1, §3-2, §4-3 (상세 제안)"
+  - "AI-BACKEND-INTEGRATION.md §3-1, §3-2, §4-3 (구현 설명)"
 related_decisions:
   - "ADR-0005"
   - "ADR-0011"
@@ -21,7 +21,7 @@ related_decisions:
 
 # PPTX 지식화와 인덱스 수명주기
 
-> 기능 목록: [README.md](../README.md) · 공유 계약: [배치 job](../../CONTRACT.md#3-1-spring--ai-배치-잡-rabbitmq), [결과 callback](../../CONTRACT.md#3-2-ai--spring-callback-http-서명) · 상세 제안: [PPTX 등록](../AI-BACKEND-INTEGRATION.md#3-1-pptx-등록-이벤트), [삭제](../AI-BACKEND-INTEGRATION.md#3-2-pptx-삭제-이벤트)
+> 기능 목록: [README.md](../README.md) · 공유 계약: [배치 job](../../CONTRACT.md#3-1-spring--ai-배치-잡-rabbitmq), [결과 callback](../../CONTRACT.md#3-2-ai--spring-callback-http-서명) · 구현 설명: [PPTX 등록](../AI-BACKEND-INTEGRATION.md#3-1-pptx-등록-이벤트), [삭제](../AI-BACKEND-INTEGRATION.md#3-2-pptx-삭제-이벤트)
 
 ## 1. 기능 경계
 
@@ -35,6 +35,7 @@ MinIO에 저장된 PPTX를 검색 가능한 강의 지식으로 변환하고, �
 - slide 순서와 출처를 보존해 텍스트를 파싱하고 chunk를 만든다.
 - chunk embedding과 검색 metadata를 Python 소유 `ai` 스키마에 저장한다.
 - 자료 단위 증분 추가·교체·삭제를 처리한다.
+- 삭제 job에서는 `inputRef`의 원본 객체와 해당 자료의 AI index를 모두 멱등하게 삭제한다.
 - 성공·실패 상태를 서명 HTTP callback으로 Spring에 보고한다. 세부 재시도와 진행률 이벤트는 후속 단계에서 확장한다.
 
 ### 책임지지 않는 범위
@@ -49,10 +50,10 @@ MinIO에 저장된 PPTX를 검색 가능한 강의 지식으로 변환하고, �
 | 구분 | 내용 | 계약 |
 |---|---|---|
 | Trigger | Spring outbox에서 발행된 durable RabbitMQ job | [CONTRACT §3-1](../../CONTRACT.md#3-1-spring--ai-배치-잡-rabbitmq) |
-| Input | job/idempotency 식별자, lesson/material 식별자, `bucket + objectKey`, 작업 종류 | 상세 envelope 합의 필요 |
+| Input | `MATERIAL_INDEX|MATERIAL_DELETE`, job/idempotency 식별자, lesson/material 식별자와 version, 필수 `inputRef` | [CONTRACT §3-1](../../CONTRACT.md#3-1-spring--ai-배치-잡-rabbitmq) |
 | Output data | slide 출처가 있는 chunk와 embedding, 파싱 metadata | Python `ai` 스키마 |
-| Output status | 진행·성공·실패와 산출물 reference | HTTP callback과 RabbitMQ 결과 이벤트 중 미합의 |
-| Completion | DB 반영과 결과 보고가 모두 성공한 뒤 input message ACK | ACK 상세 미합의 |
+| Output status | `SUCCEEDED|FAILED` terminal 상태와 실패 시 최소 error | [CONTRACT §3-2](../../CONTRACT.md#3-2-ai--spring-callback-http-서명) |
+| Completion | index는 DB 반영, delete는 원본 객체와 AI index 삭제, 공통으로 callback 성공 후 input ACK | retry/DLQ 상세는 E4에서 확정 |
 
 ```mermaid
 sequenceDiagram
@@ -78,6 +79,7 @@ sequenceDiagram
 - 같은 `materialId`를 다시 처리하면 이전 version과 혼합하지 않고 새 결과로 원자적으로 수렴한다.
 - 한 자료의 실패가 다른 활성 자료의 검색 가능성을 제거하지 않는다.
 - 삭제는 해당 `materialId`에서 파생된 chunk·embedding·직접 근거만 대상으로 한다.
+- 삭제는 job의 `inputRef`가 가리키는 원본 객체도 대상으로 하며 Spring은 worker 성공 전 원본을 먼저 삭제하지 않는다.
 - 만료될 수 있는 presigned URL 대신 `bucket + objectKey`를 job input으로 사용한다.
 
 ### 멱등성·순서·동시성
@@ -119,7 +121,8 @@ sequenceDiagram
 
 ## 6. 완료 조건
 
-- [ ] RabbitMQ envelope, exchange/queue/routing key가 `CONTRACT.md`에 확정돼 있다. retry/DLQ 고도화는 후속이다.
+- [x] RabbitMQ envelope가 `CONTRACT.md`에 확정돼 있다.
+- [ ] exchange/queue/routing key와 retry/DLQ는 E4에서 확정한다.
 - [x] MVP 결과 transport는 기존 `CONTRACT.md §3-2`의 서명 HTTP callback으로 정했다.
 - [ ] 등록, 동일 job 중복, 재등록, 증분 추가, 삭제, 순서 역전을 계약·통합 테스트로 검증한다.
 - [ ] 손상 파일, MinIO/embedding/DB/결과 보고 장애와 DLQ 복구를 검증한다.
@@ -130,10 +133,10 @@ sequenceDiagram
 
 | 항목 | 선택지/질문 | 결정 위치 |
 |---|---|---|
-| job envelope | 정본 generic task, 초안 `pptx.registered/deleted` | `CONTRACT.md` |
+| job envelope | **확정:** `MATERIAL_INDEX|MATERIAL_DELETE`, 두 작업 모두 `inputRef` 필수 | `CONTRACT.md §3-1` |
 | 결과 transport | **MVP: 서명 HTTP callback.** 구현이 단순하고 기존 계약을 재사용한다. RabbitMQ `material.status`는 결과 내구성·독립 재소비가 필요해질 때 도입 | canola ADR-0015 + `CONTRACT.md` |
 | 단계/progress | stage enum과 발행 빈도 | `CONTRACT.md` |
-| material version | 재등록·삭제 순서 보장에 필요한 version 필드 | 도메인/계약 |
+| material version | **확정:** 늦은 재등록·삭제가 최신 상태를 되돌리지 못하도록 단조 증가 `materialVersion` 사용 | `CONTRACT.md §3-1` |
 | parsing 범위 | **MVP: PPTX에서 직접 추출되는 텍스트와 기본 표.** 이미지 OCR·도형 의미 추론·외부 변환은 후속 | canola ADR-0015 |
 | transaction 경계 | **versioned shadow rows 생성 후 active version을 짧은 transaction으로 교체.** 이전 active index는 성공 전까지 유지하고 교체 후 정리 | canola ADR-0015 |
 
