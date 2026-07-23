@@ -10,7 +10,7 @@ rtc:
   advertise_internal_ip: true      # ★ 내부 IP도 후보로 → co-located egress가 로컬로 붙음 (트러블슈팅 #4)
   skip_external_ip_validation: true # ★ 홈NAT self-ping 실패("context canceled") 우회
 redis:
-  address: localhost:6379          # Egress 통신용 (Egress 붙일 때만 필요)
+  address: localhost:6380          # LiveKit 전용 Redis; 앱 Redis 6379와 분리
 logging:
   level: info
 # turn: PoC 생략. 회사/학교처럼 UDP 완전 차단 클라까지 커버하려면 내장 TURN(+TLS) 추가.

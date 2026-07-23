@@ -14,8 +14,9 @@ services:
   redis:                                      # LiveKit ↔ Egress 통신 전용 (앱 Redis와 별개)
     image: redis:7-alpine
     restart: unless-stopped
-    network_mode: host
-    command: ["redis-server", "--bind", "127.0.0.1", "--appendonly", "yes"]
+    command: ["redis-server", "--appendonly", "yes"]
+    ports: ["127.0.0.1:6380:6379"]            # host-network LiveKit/Egress 전용 loopback
+    volumes: ["livekit-redisdata:/data"]
 
   egress:
     image: livekit/egress:v1.13.0
@@ -64,6 +65,7 @@ services:
       - ./stt-audio:/audio:ro                 # loop-video.h264 · loop-audio.ogg
 
 volumes:
+  livekit-redisdata:
   miniodata:
   certbot-etc:                                # 앱 스택(docker-compose.prod.yml)이 생성한 볼륨을 공유
     external: true

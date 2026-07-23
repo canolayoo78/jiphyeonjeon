@@ -51,7 +51,7 @@ orchestration은 port와 fake 기반 테스트까지 진행하고 실제 adapter
 
 ### 네트워크·인프라
 
-- [ ] 앱 Redis와 LiveKit/Egress Redis를 별도 instance 또는 credential/port로 분리한다.
+- [ ] 앱 Redis `6379`와 LiveKit/Egress 전용 Redis `127.0.0.1:6380`의 구성·동시 기동은 완료했다. LiveKit/Egress smoke 후 완료 처리한다.
 - [ ] 앱 Redis를 공인망에 열지 않고 GPU 서버 소스만 방화벽/ACL로 허용한다.
 - [ ] GPU → LiveKit WSS/WebRTC, GPU → 앱 Redis TLS, GPU → Spring HTTPS를 검증한다.
 - [ ] Spring과 GPU의 `STT_AGENT_NAME`, callback secret, contract version을 배포 설정에서 맞춘다.

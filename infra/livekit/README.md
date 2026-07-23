@@ -23,6 +23,8 @@
 - **시그널링(WSS)**: `wss://<LIVEKIT_DOMAIN>` → nginx가 TLS 종료 → LiveKit `7880`(평문).
 - **미디어(WebRTC UDP)**: nginx 우회, 라우터/보안그룹이 `7882/udp`를 서버로 직접 전달.
 - **녹화(Egress)**: LiveKit↔Egress는 **Redis**로 통신. Egress가 헤드리스 Chrome으로 방을 합성 → MP4 → **MinIO**(PoC) / S3(EC2).
+- **Redis 분리**: 앱 Redis는 `6379`, LiveKit/Egress 전용 Redis는 외부에 공개하지 않는
+  `127.0.0.1:6380`을 사용한다. LiveKit 전용 Redis에 caption·session lease를 저장하지 않는다.
 - **STT(GPU 분리)**: GPU 서버에는 `realtime-agent`와 STT 모델만 둔다. Spring의 dispatch는 EC2 LiveKit를 거쳐 전달되며, GPU agent가 LiveKit 오디오를 직접 구독하고 **앱 Redis**에 자막을 쓴다. LiveKit 전용 Redis에는 자막을 쓰지 않는다.
 - 파일: [`docker-compose.yml`](docker-compose.yml) · [`livekit.yaml`](livekit.yaml) · [`egress.yaml`](egress.yaml) · [`request.json`](request.json)(MP4 스모크) · [`request-hls.json`](request-hls.json)(HLS·near-live, 제품용) · [`nginx-livekit.conf`](nginx-livekit.conf)
 - **녹화 출력 2종**: `request.json`=단일 MP4(검증 쉬움) / `request-hls.json`=HLS 세그먼트(`segment_duration` 조절, `live_playlist_name`으로 near-live). 제품 다시보기는 **HLS**([ADR-0010](../../docs/decisions/songjeongki/0010-self-host-vod.md)). **EC2에서 HLS 파이프라인 검증 완료(2026-07-17)**: room-composite egress → 2초 `.ts` 세그먼트 + `index.m3u8`(VOD, EVENT)·`live.m3u8`(near-live) → MinIO `recordings/` 업로드 확인.
