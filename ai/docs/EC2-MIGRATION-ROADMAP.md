@@ -2,9 +2,9 @@
 
 ## 목표
 
-Spring/LiveKit/앱 Redis가 있는 EC2에 실시간 자막 control/data plane을 구현하고, 새 경로가 테스트와
-실행 증거를 확보한 뒤 이전 `ai/app`과 `ai/RAG` PoC를 제거한다. 삭제 자체를 완료로 보지 않고
-새 코드가 해당 책임을 인수했는지를 완료 조건으로 삼는다.
+Spring/LiveKit/앱 Redis가 있는 EC2에 실시간 자막 control/data plane을 구현한다. 이전 `ai/app`은
+새 realtime-agent가 책임을 인수하고 검증한 뒤 제거한다. 운영 기능이 아니었던 `ai/RAG` PoC는
+실행 역참조와 보존 자산이 없음을 확인한 뒤 제거하고, CP3 RAG는 새 계약으로 구현한다.
 
 ## 최종 구조
 
@@ -181,12 +181,15 @@ CP3의 `ai-api`와 `ai-worker`가 아직 미구현이므로 RAG PoC 삭제는 �
 “지원하지 않는 실험 코드 제거”다. 필요한 PPTX fixture나 실험 결과가 있다면 제품 코드로 복사하지
 말고 목적·license·최소 크기를 확인해 새 tests/experiments 경로로 선별 이관한다.
 
+M7 판정 결과 기존 sample PPTX/TXT와 실험 결과는 PoC 내부에서만 사용되고 제품 계약·테스트의
+근거가 아니므로 보존하지 않는다. CP3에서는 출처와 목적이 명확한 최소 fixture를 새로 만든다.
+
 완료 게이트:
 
-- [ ] RAG PoC를 운영 기능으로 사용하는 실행/배포 경로 없음
-- [ ] 보존할 fixture/실험 결과 목록을 명시
-- [ ] `ai/RAG` 참조 문서 갱신 또는 legacy 기록으로 고정
-- [ ] 링크 검사와 전체 관련 테스트 통과
+- [x] RAG PoC를 운영 기능으로 사용하는 실행/배포 경로 없음
+- [x] 보존할 fixture/실험 결과 없음
+- [x] `ai/RAG` 참조는 로드맵과 ADR의 legacy 기록으로만 유지
+- [x] 삭제 경로 역참조 0건과 현재 제품 테스트 통과
 
 ### M8. 운영 통합 완료
 

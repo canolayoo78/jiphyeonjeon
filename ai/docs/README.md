@@ -25,7 +25,6 @@ ai/
 ├─ ai-worker/        # CP3 목표: RabbitMQ PPTX ingestion, 현재 미구현
 ├─ contracts/        # 목표: 서비스 간 schema/fixture, 현재 미구현
 ├─ experiments/      # 목표: 제품 import 밖 실험 코드, 현재 미구현
-├─ RAG/              # 이전 PoC; CP3에서 선별 이관 전까지 제품 완료로 간주하지 않음
 └─ docs/             # 담당자 작업·검증 문서
 ```
 
@@ -76,6 +75,6 @@ EC2 담당자도 dispatch 멱등성, callback endpoint, Redis consumer를 바로
 
 ### 저장소 정리 상태
 
-구형 `ai/app`, 전용 root dependency와 설명 문서는 제거됐다. 현재 제품 실행·테스트와
+구형 `ai/app`, `ai/RAG`, 전용 root dependency와 설명 문서는 제거됐다. 현재 제품 실행·테스트와
 `ai/README.md`는 `ai/realtime-agent`만 기준으로 한다. `ai/.env.example`에는 예시 키만 두고 실제
-credential을 넣지 않는다.
+credential을 넣지 않는다. CP3 RAG는 기존 PoC를 복원하지 않고 `ai-api`와 `ai-worker`로 새로 구현한다.

@@ -8,11 +8,11 @@ AI 서비스의 현재 제품 구현은 [`realtime-agent`](realtime-agent/README
 ```text
 ai/
 ├─ realtime-agent/  # CP2 실시간 STT 제품 코드
-├─ RAG/             # 구형 RAG PoC; 제품 실행 경로 아님
 └─ docs/            # 서버 분리·마이그레이션 작업 문서
 ```
 
 `ai-api`, `ai-worker`, `contracts`, `experiments`는 후속 CP에서 추가할 목표 구조이며 아직 미구현이다.
+구형 RAG PoC는 제거됐으며 CP3 구현 시 현재 계약에 맞춰 새로 구성한다.
 
 ## 실행과 테스트
 

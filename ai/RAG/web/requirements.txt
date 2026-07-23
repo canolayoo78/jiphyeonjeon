@@ -1,8 +1,0 @@
-# 웹 서버 추가 의존성 (기존 venv에 설치 필요)
-# pip install -r web/requirements.txt
-fastapi
-uvicorn[standard]
-httpx
-python-multipart
-python-dotenv
-python-pptx
