@@ -46,7 +46,9 @@ AI_WORKER_ALLOW_DESTRUCTIVE_TEST_DB=1 \
 uv run pytest
 ```
 
-실제 RabbitMQ·MinIO·BGE-M3·pgvector E2E는 로컬 인프라와 비공개 PPTX 경로를 명시적으로 opt-in한다.
+RabbitMQ·MinIO·PPTX parser·pgvector와 production wiring E2E는 로컬 인프라와 비공개 PPTX
+경로를 명시적으로 opt-in한다. 이 테스트는 인프라 실패를 모델 성능과 분리하기 위해 결정적
+1024차원 embedder를 사용한다.
 
 ```powershell
 $env:AI_WORKER_TEST_DATABASE_URL='postgresql+asyncpg://liveclass:liveclass@localhost:5432/liveclass_ai_test'
@@ -59,8 +61,16 @@ $env:AI_WORKER_RUN_E2E='1'
 uv run pytest tests/test_material_ingestion_e2e.py -q
 ```
 
-이 테스트는 INDEX·ACTIVE 전환·DELETE·poison DLQ·5초 지연 3회 retry 소진을 검증하고 테스트
+인프라 E2E는 INDEX·ACTIVE 전환·DELETE·poison DLQ·5초 지연 3회 retry 소진을 검증하고 테스트
 bucket과 DB schema를 정리한다. PPTX 원문은 출력하지 않는다.
+
+실제 BGE-M3 모델과 PPTX의 결합은 별도 model smoke로 확인한다.
+
+```powershell
+$env:AI_WORKER_TEST_PPTX_PATH=(Resolve-Path 'tests/fixtures/pptx/sample-lecture.pptx')
+$env:AI_WORKER_RUN_REAL_EMBEDDING='1'
+uv run pytest tests/test_real_pptx_smoke.py -q
+```
 
 전용 DB는 `_test`로 끝나고 `core`, `ai`, `alembic_version`이 모두 없는 빈 DB여야 한다. 테스트는
 migration downgrade와 fixture schema 삭제를 수행하므로 공유 테스트 DB에는 이 opt-in을 사용하지 않는다.

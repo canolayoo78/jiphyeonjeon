@@ -1,36 +1,9 @@
 import asyncio
+from unittest.mock import AsyncMock
+
+import pytest
 
 from app.runtime import WorkerRuntime, WorkerState
-
-
-async def test_worker_becomes_ready_and_stops_cleanly() -> None:
-    state = WorkerState()
-    runtime = WorkerRuntime(state)
-    stop_event = asyncio.Event()
-
-    task = asyncio.create_task(runtime.run(stop_event))
-    await asyncio.sleep(0)
-    assert state.ready is True
-
-    stop_event.set()
-    await task
-
-    assert state.ready is False
-
-
-async def test_worker_cancellation_clears_readiness() -> None:
-    state = WorkerState()
-    runtime = WorkerRuntime(state)
-    task = asyncio.create_task(runtime.run(asyncio.Event()))
-    await asyncio.sleep(0)
-
-    task.cancel()
-    try:
-        await task
-    except asyncio.CancelledError:
-        pass
-
-    assert state.ready is False
 
 
 class Consumer:
@@ -68,13 +41,30 @@ async def test_consumer_controls_readiness_and_cleanup_runs() -> None:
 
 async def test_consumer_failure_propagates_and_clears_readiness() -> None:
     state = WorkerState()
-    runtime = WorkerRuntime(state, consumer=Consumer(state, RuntimeError("rabbit failed")))
+    cleanup = AsyncMock()
+    runtime = WorkerRuntime(
+        state,
+        consumer=Consumer(state, RuntimeError("rabbit failed")),
+        cleanup=cleanup,
+    )
 
-    try:
+    with pytest.raises(RuntimeError, match="rabbit failed"):
         await runtime.run(asyncio.Event())
-    except RuntimeError as exc:
-        assert str(exc) == "rabbit failed"
-    else:
-        raise AssertionError("consumer failure must propagate")
 
     assert state.ready is False
+    cleanup.assert_awaited_once_with()
+
+
+async def test_cancellation_clears_readiness_and_runs_cleanup() -> None:
+    state = WorkerState()
+    cleanup = AsyncMock()
+    runtime = WorkerRuntime(state, consumer=Consumer(state), cleanup=cleanup)
+    task = asyncio.create_task(runtime.run(asyncio.Event()))
+    await asyncio.sleep(0)
+
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert state.ready is False
+    cleanup.assert_awaited_once_with()

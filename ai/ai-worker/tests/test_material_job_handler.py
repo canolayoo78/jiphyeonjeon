@@ -1,7 +1,9 @@
 import json
 
-from app.adapters.rabbitmq import RabbitMaterialConsumer
-from app.consumers import MaterialJobHandler
+import pytest
+
+from app.consumers import CallbackDeliveryError, MaterialJobHandler, PermanentJobError
+from app.domain import StaleMaterialVersionError
 
 
 BODY = json.dumps(
@@ -22,86 +24,119 @@ BODY = json.dumps(
 
 
 class Processor:
-    def __init__(self, calls, error=None):
-        self.calls = calls
+    def __init__(
+        self,
+        error: Exception | None = None,
+        *,
+        events: list[str] | None = None,
+    ) -> None:
         self.error = error
+        self.events = events
+        self.jobs = []
 
-    async def execute(self, job):
-        self.calls.append("process")
-        if self.error:
+    async def execute(self, job) -> None:
+        if self.events is not None:
+            self.events.append("process")
+        self.jobs.append(job)
+        if self.error is not None:
             raise self.error
 
 
-class Callback:
-    def __init__(self, calls, success_error=None):
-        self.calls = calls
+class CallbackProbe:
+    def __init__(
+        self,
+        success_error: Exception | None = None,
+        *,
+        events: list[str] | None = None,
+    ) -> None:
         self.success_error = success_error
+        self.events = events
+        self.successes = []
+        self.failures = []
 
-    async def report_success(self, job):
-        self.calls.append("callback.success")
-        if self.success_error:
+    async def report_success(self, job) -> None:
+        if self.events is not None:
+            self.events.append("callback.success")
+        self.successes.append(job)
+        if self.success_error is not None:
             raise self.success_error
 
-    async def report_failure(self, job, **error):
-        self.calls.append("callback.failure")
+    async def report_failure(self, job, **error) -> None:
+        self.failures.append((job, error))
 
 
-class Message:
-    body = BODY
-    headers = {}
-    correlation_id = "correlation-1"
+async def test_success_reports_only_succeeded_callback() -> None:
+    events = []
+    processor = Processor(events=events)
+    callback = CallbackProbe(events=events)
 
-    def __init__(self, calls):
-        self.calls = calls
-        self.rejected = None
+    await MaterialJobHandler(processor, callback).handle(BODY)
 
-    async def ack(self):
-        self.calls.append("ack")
-
-    async def reject(self, requeue):
-        self.calls.append("reject")
-        self.rejected = requeue
-
-    async def nack(self, requeue):
-        self.calls.append("nack")
+    assert processor.jobs == callback.successes
+    assert callback.failures == []
+    assert events == ["process", "callback.success"]
 
 
-class RetryExchange:
-    def __init__(self, calls):
-        self.calls = calls
+@pytest.mark.parametrize(
+    ("error", "expected_code"),
+    [
+        (ValueError("invalid input"), "INVALID_MATERIAL_JOB"),
+        (StaleMaterialVersionError("stale version"), "STALE_MATERIAL_VERSION"),
+    ],
+)
+async def test_permanent_processing_error_reports_contract_failure(
+    error: ValueError, expected_code: str
+) -> None:
+    callback = CallbackProbe()
+    handler = MaterialJobHandler(Processor(error), callback)
 
-    async def publish(self, message, **kwargs):
-        self.calls.append("retry.publish")
+    with pytest.raises(PermanentJobError, match=str(error)):
+        await handler.handle(BODY)
 
-
-async def test_success_callback_happens_before_ack() -> None:
-    calls = []
-    handler = MaterialJobHandler(Processor(calls), Callback(calls))
-    consumer = RabbitMaterialConsumer("amqp://", handler)
-
-    await consumer._handle_message(Message(calls))
-
-    assert calls == ["process", "callback.success", "ack"]
-
-
-async def test_permanent_processing_failure_callbacks_then_dead_letters() -> None:
-    calls = []
-    handler = MaterialJobHandler(Processor(calls, ValueError("invalid")), Callback(calls))
-    consumer = RabbitMaterialConsumer("amqp://", handler)
-
-    await consumer._handle_message(Message(calls))
-
-    assert calls == ["process", "callback.failure", "reject"]
+    _, payload = callback.failures[0]
+    assert payload == {"code": expected_code, "message": str(error), "retryable": False}
+    assert callback.successes == []
 
 
-async def test_success_callback_failure_retries_without_failed_callback() -> None:
-    calls = []
-    handler = MaterialJobHandler(
-        Processor(calls), Callback(calls, success_error=RuntimeError("spring unavailable"))
+async def test_success_callback_delivery_error_is_retryable_without_failed_callback() -> None:
+    callback = CallbackProbe(RuntimeError("spring unavailable"))
+
+    with pytest.raises(CallbackDeliveryError, match="success callback delivery failed"):
+        await MaterialJobHandler(Processor(), callback).handle(BODY)
+
+    assert len(callback.successes) == 1
+    assert callback.failures == []
+
+
+async def test_retry_exhaustion_reports_stable_failure_payload() -> None:
+    callback = CallbackProbe()
+    handler = MaterialJobHandler(Processor(), callback)
+
+    await handler.report_retry_exhausted(BODY, RuntimeError("temporary"))
+
+    _, payload = callback.failures[0]
+    assert payload == {
+        "code": "MATERIAL_JOB_RETRY_EXHAUSTED",
+        "message": "material processing failed after bounded retries",
+        "retryable": False,
+    }
+
+
+async def test_callback_delivery_exhaustion_does_not_overwrite_succeeded_status() -> None:
+    callback = CallbackProbe()
+
+    await MaterialJobHandler(Processor(), callback).report_retry_exhausted(
+        BODY, CallbackDeliveryError("spring unavailable")
     )
-    consumer = RabbitMaterialConsumer("amqp://", handler)
-    consumer._retry_exchange = RetryExchange(calls)
 
-    await consumer._handle_message(Message(calls))
+    assert callback.failures == []
 
-    assert calls == ["process", "callback.success", "retry.publish", "ack"]
+
+async def test_invalid_envelope_is_permanent_without_callback() -> None:
+    callback = CallbackProbe()
+
+    with pytest.raises(PermanentJobError, match="invalid material job envelope"):
+        await MaterialJobHandler(Processor(), callback).handle(b"not-json")
+
+    assert callback.successes == []
+    assert callback.failures == []

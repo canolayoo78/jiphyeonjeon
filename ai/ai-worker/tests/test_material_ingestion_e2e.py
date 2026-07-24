@@ -1,5 +1,6 @@
 import asyncio
 import os
+from collections.abc import Sequence
 from pathlib import Path
 from uuid import uuid4
 
@@ -11,11 +12,8 @@ from minio import Minio
 from minio.error import S3Error
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
-from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
-from app.adapters.bge_m3_embedding import BgeM3EmbeddingModel
-from app.adapters.minio_asset_reader import MinioAssetStore
-from app.adapters.pgvector_index import PgvectorIndexRepository
 from app.adapters.rabbitmq import (
     DEAD_QUEUE,
     MAIN_EXCHANGE,
@@ -23,12 +21,12 @@ from app.adapters.rabbitmq import (
     MAIN_ROUTING_KEY,
     RETRY_QUEUE,
     RETRY_HEADER,
-    RabbitMaterialConsumer,
     declare_topology,
 )
-from app.application import ProcessMaterialJob
-from app.consumers import MaterialJobHandler
+from app.config import Settings, load_settings
 from app.domain import InputRef, MaterialJob, TaskType
+from app.runtime import WorkerState
+from app.wiring import build_worker_runtime
 
 
 DATABASE_URL = os.getenv("AI_WORKER_TEST_DATABASE_URL")
@@ -52,6 +50,18 @@ class CallbackProbe:
 
     async def report_failure(self, job: MaterialJob, **error) -> None:
         await self.events.put(("FAILED", job))
+
+    async def next(self, timeout: float = 30) -> tuple[str, MaterialJob]:
+        return await asyncio.wait_for(self.events.get(), timeout=timeout)
+
+    async def close(self) -> None:
+        pass
+
+
+class DeterministicEmbeddingModel:
+    async def embed(self, texts: Sequence[str]) -> list[list[float]]:
+        unit_vector = [1.0] + [0.0] * 1023
+        return [unit_vector.copy() for _ in texts]
 
 
 async def _publish(body: bytes) -> None:
@@ -108,6 +118,7 @@ async def e2e_resources():
     assert os.getenv("AI_WORKER_ALLOW_DESTRUCTIVE_TEST_DB") == "1"
     sync_url = DATABASE_URL.replace("+asyncpg", "+psycopg")
     sync_engine = create_engine(sync_url)
+    original_database_url = os.environ.get("AI_WORKER_DATABASE_URL")
     migrated = False
     engine = None
     minio = None
@@ -119,6 +130,7 @@ async def e2e_resources():
         ) == 0
     try:
         os.environ["AI_WORKER_DATABASE_URL"] = DATABASE_URL
+        load_settings.cache_clear()
         command.upgrade(Config("alembic.ini"), "head")
         migrated = True
         minio = Minio(
@@ -153,126 +165,167 @@ async def e2e_resources():
                 if migrated:
                     command.downgrade(Config("alembic.ini"), "base")
             finally:
+                if original_database_url is None:
+                    os.environ.pop("AI_WORKER_DATABASE_URL", None)
+                else:
+                    os.environ["AI_WORKER_DATABASE_URL"] = original_database_url
+                load_settings.cache_clear()
                 sync_engine.dispose()
 
 
-async def test_real_pptx_flows_through_rabbit_minio_bge_and_pgvector(
+def _index_job(bucket: str, object_key: str) -> MaterialJob:
+    return MaterialJob.model_validate(
+        {
+            "contractVersion": "1",
+            "jobId": "e4-index-1",
+            "idempotencyKey": "e4-material-123-v1-index",
+            "taskType": "MATERIAL_INDEX",
+            "tenantId": "e4-test",
+            "courseId": 10,
+            "lessonId": 20,
+            "materialId": 123,
+            "materialVersion": 1,
+            "inputRef": {"bucket": bucket, "objectKey": object_key},
+            "correlationId": "e4-correlation-1",
+        }
+    )
+
+
+def _worker_settings() -> Settings:
+    return Settings(
+        instance_id="e4-integration-test",
+        database_url=DATABASE_URL,
+        rabbitmq_url=RABBITMQ_URL,
+        minio_endpoint=MINIO_ENDPOINT,
+        minio_access_key="liveclass",
+        minio_secret_key="liveclass-minio",
+        status_callback_url="http://callback-probe.invalid/jobs/status",
+        AI_CALLBACK_SECRET="s" * 32,
+        embedding_revision="5617a9f",
+    )
+
+
+async def _wait_until_ready(state: WorkerState) -> None:
+    async def wait() -> None:
+        while not state.ready:
+            await asyncio.sleep(0.01)
+
+    await asyncio.wait_for(wait(), timeout=10)
+
+
+async def _assert_happy_material_lifecycle(
+    callback: CallbackProbe,
+    minio: Minio,
+    bucket: str,
+    object_key: str,
+    engine: AsyncEngine,
+) -> None:
+    job = _index_job(bucket, object_key)
+    await _publish(job.model_dump_json(by_alias=True).encode())
+    status, completed_job = await callback.next()
+
+    assert status == "SUCCEEDED"
+    assert completed_job.jobId == job.jobId
+    async with engine.connect() as connection:
+        stored = (
+            await connection.execute(
+                text(
+                    """
+                    SELECT mv.state, count(dc.id), min(vector_dims(ce.embedding)),
+                           max(vector_dims(ce.embedding))
+                    FROM ai.material_version mv
+                    JOIN ai.document_chunk dc ON dc.material_version_id = mv.id
+                    JOIN ai.chunk_embedding ce ON ce.chunk_id = dc.id
+                    WHERE mv.tenant_id = 'e4-test' AND mv.material_id = 123
+                    GROUP BY mv.state
+                    """
+                )
+            )
+        ).one()
+    assert stored[0] == "ACTIVE"
+    assert stored[1] > 0
+    assert stored[2:] == (1024, 1024)
+
+    await _publish(job.model_dump_json().encode())
+    duplicate_status, _ = await callback.next()
+    assert duplicate_status == "SUCCEEDED"
+    async with engine.connect() as connection:
+        assert await connection.scalar(
+            text("SELECT count(*) FROM ai.material_version WHERE tenant_id = 'e4-test'")
+        ) == 1
+
+    delete_job = job.model_copy(
+        update={
+            "jobId": "e4-delete-2",
+            "idempotencyKey": "e4-material-123-v2-delete",
+            "taskType": TaskType.DELETE,
+            "materialVersion": 2,
+            "correlationId": "e4-correlation-2",
+        }
+    )
+    await _publish(delete_job.model_dump_json().encode())
+    delete_status, _ = await callback.next()
+    assert delete_status == "SUCCEEDED"
+    with pytest.raises(S3Error):
+        minio.stat_object(bucket, object_key)
+    async with engine.connect() as connection:
+        assert await connection.scalar(
+            text("SELECT count(*) FROM ai.material_version WHERE tenant_id = 'e4-test'")
+        ) == 0
+
+    await _publish(delete_job.model_dump_json().encode())
+    duplicate_delete_status, _ = await callback.next()
+    assert duplicate_delete_status == "SUCCEEDED"
+
+
+async def _assert_retry_and_dead_letter_delivery(
+    callback: CallbackProbe, bucket: str, object_key: str
+) -> None:
+    poison = b"not-json"
+    await _publish(poison)
+    assert (await _next_dead_letter()).body == poison
+
+    job = _index_job(bucket, object_key)
+    missing_job = job.model_copy(
+        update={
+            "jobId": "e4-missing-3",
+            "idempotencyKey": "e4-material-999-v1-index",
+            "materialId": 999,
+            "inputRef": InputRef(bucket=bucket, objectKey="materials/999/v1.pptx"),
+            "correlationId": "e4-correlation-3",
+        }
+    )
+    await _publish(missing_job.model_dump_json().encode())
+    retry_status, retry_job = await callback.next()
+    assert retry_status == "FAILED"
+    assert retry_job.jobId == missing_job.jobId
+    exhausted = await _next_dead_letter()
+    assert exhausted.body == missing_job.model_dump_json().encode()
+    assert exhausted.headers[RETRY_HEADER] == 3
+
+
+async def test_material_lifecycle_and_delivery_failures_flow_through_real_infrastructure(
     e2e_resources,
+    monkeypatch,
 ) -> None:
     minio, bucket, object_key, engine = e2e_resources
 
     callback = CallbackProbe()
     stop_event = asyncio.Event()
-    ready_event = asyncio.Event()
-    consumer = RabbitMaterialConsumer(
-        RABBITMQ_URL,  # type: ignore[arg-type]
-        MaterialJobHandler(
-            ProcessMaterialJob(
-                MinioAssetStore(minio, source_max_bytes=50 * 1024 * 1024),
-                BgeM3EmbeddingModel("BAAI/bge-m3", "5617a9f"),
-                PgvectorIndexRepository(engine),
-                model_revision="5617a9f",
-            ),
-            callback,
-        ),
-        on_ready=lambda ready: ready_event.set() if ready else None,
+    state = WorkerState()
+    monkeypatch.setattr("app.wiring.SpringResultCallback", lambda *args, **kwargs: callback)
+    monkeypatch.setattr(
+        "app.wiring.BgeM3EmbeddingModel",
+        lambda *args, **kwargs: DeterministicEmbeddingModel(),
     )
+    runtime = build_worker_runtime(_worker_settings(), state)
     await _purge_test_queues()
-    consumer_task = asyncio.create_task(consumer.run(stop_event))
+    runtime_task = asyncio.create_task(runtime.run(stop_event))
     try:
-        await asyncio.wait_for(ready_event.wait(), timeout=10)
+        await _wait_until_ready(state)
 
-        job = MaterialJob.model_validate(
-            {
-                "contractVersion": "1",
-                "jobId": "e4-index-1",
-                "idempotencyKey": "e4-material-123-v1-index",
-                "taskType": "MATERIAL_INDEX",
-                "tenantId": "e4-test",
-                "courseId": 10,
-                "lessonId": 20,
-                "materialId": 123,
-                "materialVersion": 1,
-                "inputRef": {"bucket": bucket, "objectKey": object_key},
-                "correlationId": "e4-correlation-1",
-            }
-        )
-        await _publish(job.model_dump_json(by_alias=True).encode())
-        status, completed_job = await asyncio.wait_for(callback.events.get(), timeout=600)
-
-        assert status == "SUCCEEDED"
-        assert completed_job.jobId == job.jobId
-        async with engine.connect() as connection:
-            stored = (
-                await connection.execute(
-                    text(
-                        """
-                        SELECT mv.state, count(dc.id), min(vector_dims(ce.embedding)),
-                               max(vector_dims(ce.embedding))
-                        FROM ai.material_version mv
-                        JOIN ai.document_chunk dc ON dc.material_version_id = mv.id
-                        JOIN ai.chunk_embedding ce ON ce.chunk_id = dc.id
-                        WHERE mv.tenant_id = 'e4-test' AND mv.material_id = 123
-                        GROUP BY mv.state
-                        """
-                    )
-                )
-            ).one()
-        assert stored[0] == "ACTIVE"
-        assert stored[1] > 0
-        assert stored[2:] == (1024, 1024)
-
-        await _publish(job.model_dump_json().encode())
-        duplicate_status, _ = await asyncio.wait_for(callback.events.get(), timeout=600)
-        assert duplicate_status == "SUCCEEDED"
-        async with engine.connect() as connection:
-            assert await connection.scalar(
-                text("SELECT count(*) FROM ai.material_version WHERE tenant_id = 'e4-test'")
-            ) == 1
-
-        delete_job = job.model_copy(
-            update={
-                "jobId": "e4-delete-2",
-                "idempotencyKey": "e4-material-123-v2-delete",
-                "taskType": TaskType.DELETE,
-                "materialVersion": 2,
-                "correlationId": "e4-correlation-2",
-            }
-        )
-        await _publish(delete_job.model_dump_json().encode())
-        delete_status, _ = await asyncio.wait_for(callback.events.get(), timeout=30)
-        assert delete_status == "SUCCEEDED"
-        with pytest.raises(S3Error):
-            minio.stat_object(bucket, object_key)
-        async with engine.connect() as connection:
-            assert await connection.scalar(
-                text("SELECT count(*) FROM ai.material_version WHERE tenant_id = 'e4-test'")
-            ) == 0
-
-        await _publish(delete_job.model_dump_json().encode())
-        duplicate_delete_status, _ = await asyncio.wait_for(callback.events.get(), timeout=30)
-        assert duplicate_delete_status == "SUCCEEDED"
-
-        poison = b"not-json"
-        await _publish(poison)
-        assert (await _next_dead_letter()).body == poison
-
-        missing_job = job.model_copy(
-            update={
-                "jobId": "e4-missing-3",
-                "idempotencyKey": "e4-material-999-v1-index",
-                "materialId": 999,
-                "inputRef": InputRef(bucket=bucket, objectKey="materials/999/v1.pptx"),
-                "correlationId": "e4-correlation-3",
-            }
-        )
-        await _publish(missing_job.model_dump_json().encode())
-        retry_status, retry_job = await asyncio.wait_for(callback.events.get(), timeout=30)
-        assert retry_status == "FAILED"
-        assert retry_job.jobId == missing_job.jobId
-        exhausted = await _next_dead_letter()
-        assert exhausted.body == missing_job.model_dump_json().encode()
-        assert exhausted.headers[RETRY_HEADER] == 3
+        await _assert_happy_material_lifecycle(callback, minio, bucket, object_key, engine)
+        await _assert_retry_and_dead_letter_delivery(callback, bucket, object_key)
     finally:
         stop_event.set()
-        await consumer_task
+        await asyncio.wait_for(runtime_task, timeout=10)

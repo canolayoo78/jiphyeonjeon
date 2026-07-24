@@ -21,7 +21,7 @@ class WorkerRuntime:
         self,
         state: WorkerState | None = None,
         *,
-        consumer: Consumer | None = None,
+        consumer: Consumer,
         cleanup: Callable[[], Awaitable[None]] | None = None,
     ) -> None:
         self.state = state or WorkerState()
@@ -29,14 +29,8 @@ class WorkerRuntime:
         self._cleanup = cleanup
 
     async def run(self, stop_event: asyncio.Event) -> None:
-        if self._consumer is None:
-            self.state.ready = True
-            logger.info("ai-worker ready", extra={"event": "service.ready"})
         try:
-            if self._consumer is None:
-                await stop_event.wait()
-            else:
-                await self._consumer.run(stop_event)
+            await self._consumer.run(stop_event)
         finally:
             self.state.ready = False
             if self._cleanup is not None:

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import asdict
 
 from sqlalchemy import text
@@ -22,6 +22,7 @@ class PgvectorIndexRepository:
         if any(len(chunk.embedding) != 1024 for chunk in chunks):
             raise ValueError("BGE-M3 embeddings must contain exactly 1024 values")
 
+        values = asdict(material)
         async with self._engine.begin() as connection:
             await connection.execute(text("SET LOCAL ROLE ai_app"))
             await _lock_material(connection, material.tenant_id, material.material_id)
@@ -34,28 +35,13 @@ class PgvectorIndexRepository:
                       AND task_type = 'MATERIAL_DELETE' AND status = 'SUCCEEDED'
                     """
                 ),
-                asdict(material),
+                values,
             )
             if delete_version is not None and delete_version >= material.material_version:
                 raise StaleMaterialVersionError(
                     "index operation is not newer than the completed delete version"
                 )
-            job_run_id = await connection.scalar(
-                text(
-                    """
-                    INSERT INTO ai.job_run (
-                      job_id, idempotency_key, task_type, tenant_id, course_id, lesson_id,
-                      material_id, material_version, status, correlation_id
-                    ) VALUES (
-                      :job_id, :idempotency_key, 'MATERIAL_INDEX', :tenant_id, :course_id,
-                      :lesson_id, :material_id, :material_version, 'RUNNING', :correlation_id
-                    )
-                    ON CONFLICT DO NOTHING
-                    RETURNING id
-                    """
-                ),
-                asdict(material),
-            )
+            job_run_id = await _start_job_run(connection, material, "MATERIAL_INDEX")
             if job_run_id is None:
                 existing = (
                     await connection.execute(
@@ -74,37 +60,25 @@ class PgvectorIndexRepository:
                             LIMIT 1
                             """
                         ),
-                        asdict(material),
+                        values,
                     )
                 ).mappings().one_or_none()
-                expected_operation = (
-                    material.tenant_id,
-                    material.course_id,
-                    material.lesson_id,
-                    material.material_id,
-                    material.material_version,
-                    material.correlation_id,
-                    material.source_bucket,
-                    material.source_object_key,
-                    material.chunk_strategy,
-                    material.model_name,
-                    material.model_revision,
+                _assert_job_identity(
+                    existing,
+                    {
+                        "tenant_id": material.tenant_id,
+                        "course_id": material.course_id,
+                        "lesson_id": material.lesson_id,
+                        "material_id": material.material_id,
+                        "material_version": material.material_version,
+                        "correlation_id": material.correlation_id,
+                        "source_bucket": material.source_bucket,
+                        "source_object_key": material.source_object_key,
+                        "chunk_strategy": material.chunk_strategy,
+                        "model_name": material.model_name,
+                        "model_revision": material.model_revision,
+                    },
                 )
-                stored_operation = None if existing is None else (
-                    existing["tenant_id"],
-                    existing["course_id"],
-                    existing["lesson_id"],
-                    existing["material_id"],
-                    existing["material_version"],
-                    existing["correlation_id"],
-                    existing["source_bucket"],
-                    existing["source_object_key"],
-                    existing["chunk_strategy"],
-                    existing["model_name"],
-                    existing["model_revision"],
-                )
-                if stored_operation != expected_operation:
-                    raise ValueError("job identity was reused with a different material operation")
                 return int(existing["version_id"])
 
             model_run_id = await connection.scalar(
@@ -118,7 +92,7 @@ class PgvectorIndexRepository:
                     RETURNING id
                     """
                 ),
-                asdict(material),
+                values,
             )
             version_id = await connection.scalar(
                 text(
@@ -133,7 +107,7 @@ class PgvectorIndexRepository:
                     RETURNING id
                     """
                 ),
-                {**asdict(material), "job_run_id": job_run_id},
+                {**values, "job_run_id": job_run_id},
             )
             for chunk in chunks:
                 normalized_embedding = _normalize_vector(chunk.embedding)
@@ -255,22 +229,7 @@ class PgvectorIndexRepository:
         async with self._engine.begin() as connection:
             await connection.execute(text("SET LOCAL ROLE ai_app"))
             await _lock_material(connection, material.tenant_id, material.material_id)
-            job_run_id = await connection.scalar(
-                text(
-                    """
-                    INSERT INTO ai.job_run (
-                      job_id, idempotency_key, task_type, tenant_id, course_id, lesson_id,
-                      material_id, material_version, status, correlation_id
-                    ) VALUES (
-                      :job_id, :idempotency_key, 'MATERIAL_DELETE', :tenant_id, :course_id,
-                      :lesson_id, :material_id, :material_version, 'RUNNING', :correlation_id
-                    )
-                    ON CONFLICT DO NOTHING
-                    RETURNING id
-                    """
-                ),
-                values,
-            )
+            job_run_id = await _start_job_run(connection, material, "MATERIAL_DELETE")
             if job_run_id is None:
                 existing = (
                     await connection.execute(
@@ -285,26 +244,18 @@ class PgvectorIndexRepository:
                         values,
                     )
                 ).mappings().one_or_none()
-                expected = (
-                    "MATERIAL_DELETE",
-                    material.tenant_id,
-                    material.course_id,
-                    material.lesson_id,
-                    material.material_id,
-                    material.material_version,
-                    material.correlation_id,
+                _assert_job_identity(
+                    existing,
+                    {
+                        "task_type": "MATERIAL_DELETE",
+                        "tenant_id": material.tenant_id,
+                        "course_id": material.course_id,
+                        "lesson_id": material.lesson_id,
+                        "material_id": material.material_id,
+                        "material_version": material.material_version,
+                        "correlation_id": material.correlation_id,
+                    },
                 )
-                stored = None if existing is None else (
-                    existing["task_type"],
-                    existing["tenant_id"],
-                    existing["course_id"],
-                    existing["lesson_id"],
-                    existing["material_id"],
-                    existing["material_version"],
-                    existing["correlation_id"],
-                )
-                if stored != expected:
-                    raise ValueError("job identity was reused with a different material operation")
                 if existing["status"] == "SUCCEEDED":
                     return 0
                 job_run_id = existing["id"]
@@ -341,6 +292,34 @@ class PgvectorIndexRepository:
                 {"job_run_id": job_run_id},
             )
             return result.rowcount
+
+
+async def _start_job_run(connection, material: StagedMaterial, task_type: str) -> int | None:
+    job_run_id = await connection.scalar(
+        text(
+            """
+            INSERT INTO ai.job_run (
+              job_id, idempotency_key, task_type, tenant_id, course_id, lesson_id,
+              material_id, material_version, status, correlation_id
+            ) VALUES (
+              :job_id, :idempotency_key, :task_type, :tenant_id, :course_id,
+              :lesson_id, :material_id, :material_version, 'RUNNING', :correlation_id
+            )
+            ON CONFLICT DO NOTHING
+            RETURNING id
+            """
+        ),
+        {**asdict(material), "task_type": task_type},
+    )
+    return None if job_run_id is None else int(job_run_id)
+
+
+def _assert_job_identity(
+    existing: Mapping[str, object] | None,
+    expected: Mapping[str, object],
+) -> None:
+    if existing is None or any(existing[field] != value for field, value in expected.items()):
+        raise ValueError("job identity was reused with a different material operation")
 
 
 def _vector_literal(values: Sequence[float]) -> str:

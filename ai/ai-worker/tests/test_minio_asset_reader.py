@@ -19,7 +19,6 @@ class Client:
     def __init__(self, value=b"pptx", content_type="application/octet-stream"):
         self.value = value
         self.content_type = content_type
-        self.deleted = []
         self.response = None
 
     def stat_object(self, bucket, key):
@@ -28,10 +27,6 @@ class Client:
     def get_object(self, bucket, key):
         self.response = Response(self.value)
         return self.response
-
-    def remove_object(self, bucket, key):
-        self.deleted.append((bucket, key))
-
 
 async def test_reads_valid_pptx_and_releases_response() -> None:
     client = Client()
@@ -49,21 +44,16 @@ async def test_rejects_unsafe_object_keys(key: str) -> None:
 
 
 async def test_rejects_size_and_mime_before_download() -> None:
+    oversized = Client(value=b"large")
     with pytest.raises(ValueError, match="size limit"):
-        await MinioAssetStore(Client(value=b"large"), source_max_bytes=4).read_pptx(
+        await MinioAssetStore(oversized, source_max_bytes=4).read_pptx(
             "materials", "one.pptx"
         )
+    assert oversized.response is None
+
+    unsupported = Client(content_type="text/plain")
     with pytest.raises(ValueError, match="content type"):
-        await MinioAssetStore(Client(content_type="text/plain"), source_max_bytes=10).read_pptx(
+        await MinioAssetStore(unsupported, source_max_bytes=10).read_pptx(
             "materials", "one.pptx"
         )
-
-
-async def test_delete_is_idempotent_at_object_store_boundary() -> None:
-    client = Client()
-    store = MinioAssetStore(client, source_max_bytes=10)
-
-    await store.delete("materials", "one.pptx")
-    await store.delete("materials", "one.pptx")
-
-    assert client.deleted == [("materials", "one.pptx"), ("materials", "one.pptx")]
+    assert unsupported.response is None

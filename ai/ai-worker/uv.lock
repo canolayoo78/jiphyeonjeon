@@ -524,7 +524,6 @@ embedding = [
 
 [package.dev-dependencies]
 dev = [
-    { name = "httpx" },
     { name = "jsonschema", extra = ["format"] },
     { name = "pytest" },
     { name = "pytest-asyncio" },
@@ -550,7 +549,6 @@ provides-extras = ["embedding"]
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "httpx", specifier = ">=0.28,<1" },
     { name = "jsonschema", extras = ["format"], specifier = ">=4.25,<5" },
     { name = "pytest", specifier = ">=8.4,<9" },
     { name = "pytest-asyncio", specifier = ">=1.1,<2" },
