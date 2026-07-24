@@ -1,5 +1,6 @@
 from collections.abc import Sequence
 from dataclasses import dataclass
+from uuid import UUID
 
 
 @dataclass(frozen=True, slots=True)
@@ -16,9 +17,9 @@ class StagedMaterial:
     job_id: str
     idempotency_key: str
     tenant_id: str
-    course_id: int
-    lesson_id: int
-    material_id: int
+    course_id: UUID
+    lesson_id: UUID
+    material_id: UUID
     material_version: int
     source_bucket: str
     source_object_key: str

@@ -1,6 +1,7 @@
 import json
 import re
 from dataclasses import dataclass
+from uuid import UUID
 
 
 class InvalidJobMetadataError(ValueError):
@@ -14,7 +15,7 @@ _SESSION_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 class JobMetadata:
     contract_version: str
     session_id: str
-    lesson_id: int
+    lesson_id: UUID
     instructor_identity: str
     correlation_id: str
 
@@ -41,8 +42,13 @@ class JobMetadata:
             raise InvalidJobMetadataError(
                 f"unsupported contractVersion: {value['contractVersion']}"
             )
-        if not isinstance(value["lessonId"], int) or isinstance(value["lessonId"], bool):
-            raise InvalidJobMetadataError("lessonId must be an integer")
+        raw_lesson_id = value["lessonId"]
+        if not isinstance(raw_lesson_id, str) or len(raw_lesson_id) != 36:
+            raise InvalidJobMetadataError("lessonId must be a UUID string")
+        try:
+            lesson_id = UUID(raw_lesson_id)
+        except ValueError as exc:
+            raise InvalidJobMetadataError("lessonId must be a UUID string") from exc
         if not isinstance(value["sessionId"], str) or not _SESSION_ID.fullmatch(
             value["sessionId"]
         ):
@@ -53,7 +59,7 @@ class JobMetadata:
         return cls(
             contract_version=value["contractVersion"],
             session_id=value["sessionId"],
-            lesson_id=value["lessonId"],
+            lesson_id=lesson_id,
             instructor_identity=str(value["instructorIdentity"]),
             correlation_id=str(value["correlationId"]),
         )

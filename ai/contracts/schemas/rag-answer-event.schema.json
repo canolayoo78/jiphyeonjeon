@@ -10,6 +10,8 @@
   ],
   "$defs": {
     "identifier": {"type": "string", "minLength": 1, "maxLength": 128},
+    "sessionId": {"type": "string", "pattern": "^[A-Za-z0-9._:-]{1,128}$"},
+    "domainId": {"type": "string", "format": "uuid", "minLength": 36, "maxLength": 36},
     "message": {"type": "string", "minLength": 1, "maxLength": 1000},
     "delta": {
       "type": "object", "additionalProperties": false, "required": ["event", "data"],
@@ -25,15 +27,15 @@
     },
     "error": {
       "type": "object", "additionalProperties": false, "required": ["event", "data"],
-      "properties": {"event": {"const": "answer.error"}, "data": {"type": "object", "additionalProperties": false, "required": ["requestId", "code", "message", "retryable"], "properties": {"requestId": {"$ref": "#/$defs/identifier"}, "code": {"type": "string", "minLength": 1, "maxLength": 128}, "message": {"$ref": "#/$defs/message"}, "retryable": {"type": "boolean"}}}}
+      "properties": {"event": {"const": "answer.error"}, "data": {"type": "object", "additionalProperties": false, "required": ["requestId", "code", "message", "retryable"], "properties": {"requestId": {"$ref": "#/$defs/identifier"}, "code": {"type": "string", "pattern": "^[A-Z][A-Z0-9_]{0,127}$"}, "message": {"$ref": "#/$defs/message"}, "retryable": {"type": "boolean"}}}}
     },
     "pptxSource": {
       "type": "object", "additionalProperties": false, "required": ["type", "materialId", "page"],
-      "properties": {"type": {"const": "PPTX"}, "materialId": {"type": "integer", "minimum": 1}, "page": {"type": "integer", "minimum": 1}}
+      "properties": {"type": {"const": "PPTX"}, "materialId": {"$ref": "#/$defs/domainId"}, "page": {"type": "integer", "minimum": 1}}
     },
     "captionSource": {
       "type": "object", "additionalProperties": false, "required": ["type", "sessionId", "startMs", "endMs"],
-      "properties": {"type": {"const": "CAPTION"}, "sessionId": {"$ref": "#/$defs/identifier"}, "startMs": {"type": "integer", "minimum": 0}, "endMs": {"type": "integer", "minimum": 0}}
+      "properties": {"type": {"const": "CAPTION"}, "sessionId": {"$ref": "#/$defs/sessionId"}, "startMs": {"type": "integer", "minimum": 0}, "endMs": {"type": "integer", "minimum": 0}}
     }
   }
 }

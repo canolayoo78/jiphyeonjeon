@@ -11,6 +11,7 @@
 > 근거: [decisions/songjeongki/0001](decisions/songjeongki/0001-field-name-camelcase.md) (팀 자체 컨벤션)
 - **API JSON·이벤트 필드명은 `camelCase`**. 예: `courseId`·`lessonId`·`sectionId`·`startMs`·`hlsManifestKey`·`isPublished`.
 - **DB 컬럼은 snake_case 허용**, DTO/응답/이벤트로 노출되는 순간 camelCase.
+- URL에 노출되는 도메인 식별자인 `courseId`·`lessonId`·`materialId`는 JSON에서 UUID 문자열로 전달하고 DB에서는 PostgreSQL native `uuid`로 저장한다([songjeongki ADR-0018](decisions/songjeongki/0018-pk-strategy-uuid-bigint-hybrid.md)). `materialVersion`·`page`·시간 값 같은 내부 순서·위치 값은 정수다.
 
 ## 2. REST API (`/api`, Spring 소유)
 | 도메인 | 예시 | 비고 |
@@ -41,6 +42,7 @@ PPTX MVP 잡 envelope는
 - `taskType`: `MATERIAL_INDEX|MATERIAL_DELETE`. 다운로드·파싱·청킹·임베딩은 `MATERIAL_INDEX` 한 job의 worker 내부 stage이며 별도 RabbitMQ job으로 쪼개지 않는다.
 - `inputRef`: `{ bucket, objectKey }`. index와 delete 모두 필수다. `objectKey`는 `materialVersion`별로 불변이며 재등록할 때 기존 key를 덮어쓰지 않는다. delete worker가 object storage 원본과 해당 material의 AI index를 함께 제거하므로 Spring은 원본을 먼저 삭제하지 않는다.
 - `materialVersion`: 같은 material의 재등록·삭제 순서 역전을 거부하기 위한 단조 증가 version이다.
+- `courseId`, `lessonId`, `materialId`: Spring 도메인 PK를 표현하는 UUID 문자열이다. AI `job_run`·`material_version`에서도 문자열 컬럼이 아니라 native `uuid`로 저장한다.
 - 같은 material 작업은 직렬화한다. 저장된 version보다 낮은 `MATERIAL_DELETE`는 stale 작업으로 거부하고, stale이 아닌 delete만 해당 material의 모든 AI index와 `inputRef` 원본을 삭제한다. 더 높은 version의 후속 index는 재등록으로 허용한다([canola ADR-0022](decisions/canola/0022-material-index-delete-ordering.md)).
 - Spring은 outbox로 발행 신뢰성을 보장하고 AI worker는 `idempotencyKey`를 멱등 처리한다.
 - 라이브 STT는 배치가 아니며 Redis Streams §3-3을 사용한다. 트랜스코드는 없고 VOD는 Egress 녹화다.
@@ -98,6 +100,7 @@ Spring은 timestamp 허용 오차를 5분으로 제한하고 constant-time signa
 
 - dispatch: `room=roomName`, `agentName=liveclass-realtime-stt`
 - decoded metadata: `{ contractVersion, sessionId, lessonId, instructorIdentity, correlationId }`
+- `lessonId`는 Spring lesson PK의 UUID 문자열이고, `sessionId`는 §3-3과 같은 기존 문자열 식별자다.
 - 송수신: Spring이 metadata 생성 → LiveKit가 opaque string으로 job에 전달 → Python이 `ctx.job.metadata`로 소비
 - 멱등성: Spring이 `sessionId + agentName`당 하나의 `dispatchId`만 영속화
 - Python 2차 방어: 앱 Redis의 `agent:session:{sessionId}` lease를 획득한 job만 자막 발행
@@ -111,9 +114,11 @@ Spring은 timestamp 허용 오차를 5분으로 제한하고 constant-time signa
 - 내부 endpoint: `POST /internal/v1/rag/answers:stream`
 - 인증: Spring 전용 S2S bearer token. 브라우저는 ai-api를 직접 호출하지 않는다.
 - request: `{ requestId, lessonId, sessionId, question, contextTimeMs }`. ROI 이미지는 MVP에서 제외한다.
+- Spring은 `core` 정본으로 수강 권한과 `lessonId ↔ sessionId` 관계를 검증한 뒤 호출한다. ai-api는 전달받은 lesson으로 PPTX를, session으로 자막을 각각 제한하고 반환 evidence scope를 다시 검사한다.
 - stream은 `answer.delta`를 0회 이상 보낸 뒤 terminal event를 정확히 하나 보낸다.
 - terminal event: 근거 있는 정상 완료 `answer.done`, 강의 근거 부족 `answer.insufficient`, 기술 실패 `answer.error`.
 - `answer.done.sources`: PPTX는 `{ type: "PPTX", materialId, page }`, 자막은 `{ type: "CAPTION", sessionId, startMs, endMs }`.
+- `lessonId`와 PPTX source의 `materialId`는 UUID 문자열이다. `sessionId`는 기존 1~128자 영문자·숫자·`._:-` 문자열 식별자 계약을 유지하며 `page`·`contextTimeMs`는 정수다.
 - `answer.error`: `{ requestId, code, message, retryable }`. 내부 예외나 credential을 노출하지 않는다.
 - terminal event 뒤 추가 event를 보내지 않으며 Spring 연결 종료 시 retrieval·LLM 작업을 취소한다.
 

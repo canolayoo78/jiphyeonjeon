@@ -1,6 +1,7 @@
 from enum import StrEnum
+from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class TaskType(StrEnum):
@@ -23,9 +24,16 @@ class MaterialJob(BaseModel):
     idempotencyKey: str = Field(min_length=1, max_length=256)
     taskType: TaskType
     tenantId: str = Field(min_length=1, max_length=128)
-    courseId: int = Field(gt=0)
-    lessonId: int = Field(gt=0)
-    materialId: int = Field(gt=0)
+    courseId: UUID
+    lessonId: UUID
+    materialId: UUID
     materialVersion: int = Field(gt=0)
     inputRef: InputRef
     correlationId: str = Field(min_length=1, max_length=128)
+
+    @field_validator("courseId", "lessonId", "materialId", mode="before")
+    @classmethod
+    def require_uuid_string(cls, value: object) -> object:
+        if not isinstance(value, str) or len(value) != 36:
+            raise ValueError("domain IDs must be 36-character UUID strings")
+        return value

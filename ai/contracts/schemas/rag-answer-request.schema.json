@@ -7,8 +7,8 @@
   "required": ["requestId", "lessonId", "sessionId", "question", "contextTimeMs"],
   "properties": {
     "requestId": {"type": "string", "minLength": 1, "maxLength": 128},
-    "lessonId": {"type": "integer", "minimum": 1},
-    "sessionId": {"type": "string", "minLength": 1, "maxLength": 128},
+    "lessonId": {"type": "string", "format": "uuid", "minLength": 36, "maxLength": 36},
+    "sessionId": {"type": "string", "pattern": "^[A-Za-z0-9._:-]{1,128}$"},
     "question": {"type": "string", "minLength": 1, "maxLength": 4000},
     "contextTimeMs": {"type": "integer", "minimum": 0}
   }

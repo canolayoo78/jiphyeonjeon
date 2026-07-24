@@ -23,10 +23,10 @@ ADR-0015의 제품 구조는 세 서비스다. BGE-M3 GPU runtime은 내부 mode
 
 ```text
 ai/
-├─ realtime-agent/   # CP2 구현 중: LiveKit room-bound 실시간 STT, GPU 배포
-├─ ai-api/           # CP3: 실행·생존성 기반 구현, RAG HTTP/SSE 미구현
+├─ realtime-agent/   # CP2: LiveKit room-bound 실시간 STT, GPU 배포
+├─ ai-api/           # CP3: 자막 context, RAG HTTP/SSE 코어와 GMS 답변 adapter
 ├─ ai-worker/        # CP3: RabbitMQ 기반 PPTX ingestion과 실제 인프라 E4 검증 완료
-├─ contracts/        # 서비스 간 schema/fixture 위치 확정, 실제 계약은 E2 예정
+├─ contracts/        # Python↔Spring 공유 JSON Schema와 valid/invalid fixture
 ├─ experiments/      # 목표: 제품 import 밖 실험 코드, 현재 미구현
 └─ docs/             # 담당자 작업·검증 문서
 ```
@@ -70,9 +70,10 @@ HTTP 응답 같은 완료 증거를 남겨야 한다.
 
 ## 개발 착수 판단
 
-GPU 담당자는 배포 환경 구성, Nemotron H200 smoke, Redis/callback 통합을 바로 시작할 수 있다.
-EC2 Python 담당자는 E2 공유 계약 fixture를 시작으로 `ai-worker` ingestion과 `ai-api` RAG 기반을
-순서대로 개발한다. Spring의 dispatch·callback 수신·FE 자막 consumer는 공동 계약의 상대 경계이며
+GPU 담당자는 배포 환경 구성, Nemotron H200 smoke, Redis/callback 통합을 진행한다. EC2 Python의
+E2 계약, E3 저장소, E4 ingestion, E5 자막 context와 E6 Python 코어/GMS adapter는 구현됐다.
+다음 production RAG 연결에는 보류된 원격 BGE-M3 질문 임베딩, 공유 request registry와 Spring proxy
+E2E가 필요하다. Spring의 dispatch·callback 수신·FE 자막 consumer는 공동 계약의 상대 경계이며
 Spring 담당 구현이다.
 
 단, **라이브 종료 전체 통합은 즉시 구현할 수 없다.** Spring이 이미 실행 중인 room job에 “신규

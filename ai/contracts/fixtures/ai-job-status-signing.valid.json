@@ -1,6 +1,6 @@
 {
   "timestamp": "1784788800",
   "secret": "fixture-secret",
-  "rawBody": "{\"contractVersion\":\"1\",\"eventId\":\"event-status-1\",\"eventType\":\"AI_JOB_STATUS\",\"jobId\":\"job-index-1\",\"lessonId\":20,\"materialId\":123,\"materialVersion\":1,\"status\":\"SUCCEEDED\",\"occurredAt\":\"2026-07-23T04:00:00Z\"}",
-  "expectedSignature": "v1=b90eb5f05a648c7dfdb4304da9116adacbab69ef5a8ea4d20640ac180643a19d"
+  "rawBody": "{\"contractVersion\":\"1\",\"eventId\":\"event-status-1\",\"eventType\":\"AI_JOB_STATUS\",\"jobId\":\"job-index-1\",\"lessonId\":\"22222222-2222-4222-8222-222222222222\",\"materialId\":\"33333333-3333-4333-8333-333333333333\",\"materialVersion\":1,\"status\":\"SUCCEEDED\",\"occurredAt\":\"2026-07-23T04:00:00Z\"}",
+  "expectedSignature": "v1=0054a9af7a1d9f1e07590705e5573f73c269e11d28919834804eefeb65d723cf"
 }

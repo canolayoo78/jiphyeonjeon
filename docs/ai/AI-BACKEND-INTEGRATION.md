@@ -21,6 +21,7 @@ Python 내부 구현은 제외하고 Java Backend와 Python AI 사이의 최소 
 ## 2. 공통 규칙
 
 - JSON 필드는 `camelCase`다.
+- Java 도메인 PK인 `courseId`, `lessonId`, `materialId`는 UUID 문자열로 전달한다. AI DB도 이 세 값은 PostgreSQL native `uuid`로 저장한다.
 - 강의 시간은 세션 시작을 `0`으로 하는 상대 밀리초다.
 - 파일과 이미지는 Base64가 아닌 MinIO의 `bucket + objectKey`로 전달한다.
 - 사용자 인증·수강 권한·호출 제한은 Java가 먼저 검증한다.
@@ -44,13 +45,13 @@ Python 내부 구현은 제외하고 Java Backend와 Python AI 사이의 최소 
   "idempotencyKey": "material-123-v1-index",
   "taskType": "MATERIAL_INDEX",
   "tenantId": "tenant-1",
-  "courseId": 10,
-  "lessonId": 20,
-  "materialId": 123,
+  "courseId": "11111111-1111-4111-8111-111111111111",
+  "lessonId": "22222222-2222-4222-8222-222222222222",
+  "materialId": "33333333-3333-4333-8333-333333333333",
   "materialVersion": 1,
   "inputRef": {
     "bucket": "lecture-materials",
-    "objectKey": "lessons/20/materials/123/v1.pptx"
+    "objectKey": "lessons/22222222-2222-4222-8222-222222222222/materials/33333333-3333-4333-8333-333333333333/v1.pptx"
   },
   "correlationId": "correlation-uuid"
 }
@@ -80,13 +81,13 @@ Spring이 자료를 삭제 예정 상태로 전환한 뒤 RabbitMQ로 발행한�
   "idempotencyKey": "material-123-v2-delete",
   "taskType": "MATERIAL_DELETE",
   "tenantId": "tenant-1",
-  "courseId": 10,
-  "lessonId": 20,
-  "materialId": 123,
+  "courseId": "11111111-1111-4111-8111-111111111111",
+  "lessonId": "22222222-2222-4222-8222-222222222222",
+  "materialId": "33333333-3333-4333-8333-333333333333",
   "materialVersion": 2,
   "inputRef": {
     "bucket": "lecture-materials",
-    "objectKey": "lessons/20/materials/123/v1.pptx"
+    "objectKey": "lessons/22222222-2222-4222-8222-222222222222/materials/33333333-3333-4333-8333-333333333333/v1.pptx"
   },
   "correlationId": "correlation-uuid"
 }
@@ -117,7 +118,7 @@ Authorization: Bearer <internalServiceToken>
 ```json
 {
   "requestId": "request-uuid",
-  "lessonId": 20,
+  "lessonId": "22222222-2222-4222-8222-222222222222",
   "sessionId": "session-uuid",
   "question": "방금 무슨 내용이었어?",
   "contextTimeMs": 615000
@@ -165,7 +166,7 @@ AgentDispatchService에 명시 dispatch를 생성한다. 별도 Python
 ```text
 Spring
   └─ CreateDispatch
-       ├─ room: "lesson-20-session-uuid"
+       ├─ room: "live-session-uuid"
        ├─ agentName: "liveclass-realtime-stt"
        └─ metadata: JSON 문자열
              ↓
@@ -180,7 +181,7 @@ metadata를 decode한 형태는 다음과 같다.
 {
   "contractVersion": "1",
   "sessionId": "session-uuid",
-  "lessonId": 20,
+  "lessonId": "22222222-2222-4222-8222-222222222222",
   "instructorIdentity": "instructor:user-42",
   "correlationId": "request-or-trace-id"
 }
@@ -337,7 +338,7 @@ data: {"requestId":"request-uuid","sources":[{"type":"CAPTION","sessionId":"sess
 | `requestId` | 원래 질문과 SSE 응답을 연결하는 ID |
 
 자막 근거의 `startMs/endMs`는 해당 구간으로 이동할 때 사용한다. PPTX 근거는
-`{"type":"PPTX","materialId":123,"page":4}` 형태로 보낸다. 강의 근거를 찾지 못한 경우는
+`{"type":"PPTX","materialId":"33333333-3333-4333-8333-333333333333","page":4}` 형태로 보낸다. 강의 근거를 찾지 못한 경우는
 기술 실패가 아니므로 다음 terminal event로 종료한다.
 
 ```text
@@ -494,8 +495,8 @@ worker 재시작 뒤 같은 RabbitMQ job이 재전달되면 같은 `eventId`로 
   "eventId": "event-status-1",
   "eventType": "AI_JOB_STATUS",
   "jobId": "job-uuid",
-  "lessonId": 20,
-  "materialId": 123,
+  "lessonId": "22222222-2222-4222-8222-222222222222",
+  "materialId": "33333333-3333-4333-8333-333333333333",
   "materialVersion": 1,
   "status": "FAILED",
   "occurredAt": "2026-07-23T04:01:00Z",
@@ -516,7 +517,7 @@ bucket/objectKey, chunk ID는 Spring이 소비하지 않으므로 callback에 �
 ```json
 {
   "jobId": "job-uuid",
-  "materialId": 123,
+  "materialId": "33333333-3333-4333-8333-333333333333",
   "operation": "REGISTER",
   "status": "PROCESSING",
   "stage": "EMBEDDING",
@@ -550,7 +551,7 @@ DOWNLOADING → PARSING → CHUNKING → EMBEDDING → SAVING → COMPLETED
 ```json
 {
   "jobId": "job-uuid",
-  "materialId": 123,
+  "materialId": "33333333-3333-4333-8333-333333333333",
   "operation": "REGISTER",
   "status": "SUCCEEDED",
   "stage": "COMPLETED",
@@ -565,7 +566,7 @@ DOWNLOADING → PARSING → CHUNKING → EMBEDDING → SAVING → COMPLETED
 ```json
 {
   "jobId": "job-uuid",
-  "materialId": 123,
+  "materialId": "33333333-3333-4333-8333-333333333333",
   "operation": "REGISTER",
   "status": "FAILED",
   "stage": "EMBEDDING",

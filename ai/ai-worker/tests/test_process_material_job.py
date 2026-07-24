@@ -1,4 +1,5 @@
 from io import BytesIO
+from uuid import UUID
 
 from pptx import Presentation
 from pptx.util import Inches
@@ -15,9 +16,9 @@ def job(task_type="MATERIAL_INDEX") -> MaterialJob:
             "idempotencyKey": "material-1-v1",
             "taskType": task_type,
             "tenantId": "tenant-1",
-            "courseId": 1,
-            "lessonId": 2,
-            "materialId": 3,
+            "courseId": "11111111-1111-4111-8111-111111111111",
+            "lessonId": "22222222-2222-4222-8222-222222222222",
+            "materialId": "33333333-3333-4333-8333-333333333333",
             "materialVersion": 1,
             "inputRef": {"bucket": "materials", "objectKey": "lesson/one.pptx"},
             "correlationId": "correlation-1",
@@ -109,6 +110,8 @@ async def test_delete_checks_index_version_before_removing_object() -> None:
     ).execute(job("MATERIAL_DELETE"))
 
     assert assets.deleted == [("materials", "lesson/one.pptx")]
-    assert repository.deleted.material_id == 3
+    assert repository.deleted.material_id == UUID(
+        "33333333-3333-4333-8333-333333333333"
+    )
     assert repository.staged is None
     assert calls == ["repository.delete", "asset.delete"]

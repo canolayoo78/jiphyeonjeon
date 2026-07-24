@@ -11,9 +11,9 @@
     "idempotencyKey": {"type": "string", "minLength": 1, "maxLength": 256},
     "taskType": {"enum": ["MATERIAL_INDEX", "MATERIAL_DELETE"]},
     "tenantId": {"type": "string", "minLength": 1, "maxLength": 128},
-    "courseId": {"type": "integer", "minimum": 1},
-    "lessonId": {"type": "integer", "minimum": 1},
-    "materialId": {"type": "integer", "minimum": 1},
+    "courseId": {"$ref": "#/$defs/domainId"},
+    "lessonId": {"$ref": "#/$defs/domainId"},
+    "materialId": {"$ref": "#/$defs/domainId"},
     "materialVersion": {"type": "integer", "minimum": 1},
     "inputRef": {
       "type": "object",
@@ -25,5 +25,8 @@
       }
     },
     "correlationId": {"type": "string", "minLength": 1, "maxLength": 128}
+  },
+  "$defs": {
+    "domainId": {"type": "string", "format": "uuid", "minLength": 36, "maxLength": 36}
   }
 }

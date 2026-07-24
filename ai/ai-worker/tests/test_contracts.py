@@ -43,6 +43,27 @@ def test_delete_job_requires_original_object_location() -> None:
 
 
 @pytest.mark.parametrize(
+    ("schema_name", "fixture_name", "field_name"),
+    [
+        ("material-job.schema.json", "material-index.valid.json", "courseId"),
+        ("material-job.schema.json", "material-index.valid.json", "lessonId"),
+        ("material-job.schema.json", "material-index.valid.json", "materialId"),
+        ("ai-job-status.schema.json", "ai-job-status-succeeded.valid.json", "lessonId"),
+        ("ai-job-status.schema.json", "ai-job-status-succeeded.valid.json", "materialId"),
+    ],
+)
+@pytest.mark.parametrize("invalid_id", [1, "not-a-uuid"])
+def test_domain_ids_require_uuid_strings(
+    schema_name: str, fixture_name: str, field_name: str, invalid_id: object
+) -> None:
+    payload = load_json(f"fixtures/{fixture_name}")
+    payload[field_name] = invalid_id
+
+    with pytest.raises(ValidationError):
+        validate(schema_name, payload)
+
+
+@pytest.mark.parametrize(
     "fixture_name",
     ["ai-job-status-succeeded.valid.json", "ai-job-status-failed.valid.json"],
 )

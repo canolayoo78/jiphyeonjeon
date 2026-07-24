@@ -110,7 +110,7 @@ Spring이 시작한 라이브 세션마다 방 단위 `realtime-agent` job을 �
 예를 들어 같은 lesson을 월요일에 한 번, 장애로 화요일에 다시 진행하면 `lessonId`는 같지만 `sessionId`와 `roomName`은 달라진다.
 
 ```text
-lessonId = 20
+lessonId = 22222222-2222-4222-8222-222222222222
 ├─ sessionId = session-A → roomName = live-session-A → dispatch/job A
 └─ sessionId = session-B → roomName = live-session-B → dispatch/job B
 ```
@@ -182,7 +182,7 @@ Spring과 realtime-agent가 같은 key/secret 문자열을 공유해야 한다�
 | `roomName` | `CreateDispatch.room` | `live-session-550e8400` |
 | `agentName` | `CreateDispatch.agentName` | `liveclass-realtime-stt` |
 | `sessionId` | dispatch metadata JSON | `550e8400-e29b-41d4-a716-446655440000` |
-| `lessonId` | dispatch metadata JSON | `20` |
+| `lessonId` | dispatch metadata JSON | `22222222-2222-4222-8222-222222222222` |
 | `instructorIdentity` | dispatch metadata JSON | `instructor:user-42` |
 | `correlationId` | dispatch metadata JSON | Spring 시작 요청 추적 ID |
 | `contractVersion` | dispatch metadata JSON | `1` |
@@ -314,7 +314,7 @@ Spring이 **LiveKit에 agent dispatch를 만들 때** `CreateDispatch.metadata` 
 {
   "contractVersion": "1",
   "sessionId": "550e8400-e29b-41d4-a716-446655440000",
-  "lessonId": 20,
+  "lessonId": "22222222-2222-4222-8222-222222222222",
   "instructorIdentity": "instructor:user-42",
   "correlationId": "01JZ..."
 }
@@ -324,7 +324,7 @@ Spring이 **LiveKit에 agent dispatch를 만들 때** `CreateDispatch.metadata` 
 |---|---|---|---|
 | `contractVersion` | 예 | metadata schema 버전 | Python |
 | `sessionId` | 예 | 한 번의 라이브 실행과 멱등성 기준 | Spring 존재·관계 검증, Python 형식 검증 |
-| `lessonId` | 예 | 강의 자료/RAG 범위 | Spring 존재·관계 검증, Python 형식 검증 |
+| `lessonId` | 예 | UUID 문자열인 강의 자료/RAG 범위 | Spring 존재·관계 검증, Python UUID 형식 검증 |
 | `instructorIdentity` | 예 | 구독할 강사 participant의 신뢰 가능한 identity | Spring 발급, Python 일치 검사 |
 | `correlationId` | 예 | Spring 시작 요청부터 Python job까지 연결하는 추적 ID | 양쪽 |
 
@@ -336,13 +336,14 @@ LiveKit의 공식 metadata 최대치는 512 KiB지만 이곳에는 작은 업무
 
 ```python
 import json
+from uuid import UUID
 
 @server.rtc_session(agent_name="liveclass-realtime-stt")
 async def entrypoint(ctx: JobContext):
     metadata = json.loads(ctx.job.metadata)
 
     session_id = metadata["sessionId"]
-    lesson_id = metadata["lessonId"]
+    lesson_id = UUID(metadata["lessonId"])
     instructor_identity = metadata["instructorIdentity"]
     correlation_id = metadata["correlationId"]
 ```

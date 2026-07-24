@@ -13,9 +13,9 @@ BODY = json.dumps(
         "idempotencyKey": "key-1",
         "taskType": "MATERIAL_INDEX",
         "tenantId": "tenant-1",
-        "courseId": 1,
-        "lessonId": 2,
-        "materialId": 3,
+        "courseId": "11111111-1111-4111-8111-111111111111",
+        "lessonId": "22222222-2222-4222-8222-222222222222",
+        "materialId": "33333333-3333-4333-8333-333333333333",
         "materialVersion": 1,
         "inputRef": {"bucket": "materials", "objectKey": "one/v1.pptx"},
         "correlationId": "correlation-1",
@@ -137,6 +137,22 @@ async def test_invalid_envelope_is_permanent_without_callback() -> None:
 
     with pytest.raises(PermanentJobError, match="invalid material job envelope"):
         await MaterialJobHandler(Processor(), callback).handle(b"not-json")
+
+    assert callback.successes == []
+    assert callback.failures == []
+
+
+@pytest.mark.parametrize("field_name", ["courseId", "lessonId", "materialId"])
+@pytest.mark.parametrize("invalid_id", [1, "not-a-uuid"])
+async def test_invalid_domain_id_is_permanent_without_callback(
+    field_name: str, invalid_id: object
+) -> None:
+    callback = CallbackProbe()
+    payload = json.loads(BODY)
+    payload[field_name] = invalid_id
+
+    with pytest.raises(PermanentJobError, match="invalid material job envelope"):
+        await MaterialJobHandler(Processor(), callback).handle(json.dumps(payload).encode())
 
     assert callback.successes == []
     assert callback.failures == []

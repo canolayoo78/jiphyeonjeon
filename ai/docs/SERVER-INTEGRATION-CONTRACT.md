@@ -27,13 +27,14 @@ Spring은 `room=roomName`, `agentName=liveclass-realtime-stt`로 CreateDispatch�
 {
   "contractVersion": "1",
   "sessionId": "session-uuid",
-  "lessonId": 20,
+  "lessonId": "22222222-2222-4222-8222-222222222222",
   "instructorIdentity": "instructor:user-42",
   "correlationId": "request-or-trace-id"
 }
 ```
 
 - `sessionId`: 1~128자, 첫 글자 포함 영문자·숫자 및 `._:-`만 허용
+- `lessonId`: Java lesson PK를 나타내는 36자 UUID 문자열
 - Spring: `sessionId + agentName`당 dispatch 하나를 원자적으로 보장
 - Python: `agent:session:{sessionId}` lease를 job ID로 점유하는 2차 방어
 - CreateDispatch 성공은 `STT_RUNNING`을 의미하지 않음

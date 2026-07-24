@@ -13,6 +13,7 @@ _CONTEXT_FIELDS = (
     "duration_ms",
     "error_code",
 )
+_PRIVATE_PROVIDER_LOGGERS = ("openai", "httpx", "httpcore")
 
 
 class JsonFormatter(logging.Formatter):
@@ -43,3 +44,5 @@ def configure_logging(service: str, level: str) -> None:
     root.handlers.clear()
     root.addHandler(handler)
     root.setLevel(level)
+    for logger_name in _PRIVATE_PROVIDER_LOGGERS:
+        logging.getLogger(logger_name).setLevel(logging.WARNING)

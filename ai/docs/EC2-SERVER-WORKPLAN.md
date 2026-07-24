@@ -135,7 +135,7 @@ Spring: 인증·수강 권한·lesson/session 범위 검증
 | BGE-M3 로컬 CUDA smoke | 완료 | RTX 4050에서 실제 모델 17 chunks·1024d unit norm·peak 2185.1 MiB 검증 |
 | BGE-M3 원격 GPU runtime 연동 | 미구현 | ADR-0025의 remote adapter·내부 inference 계약 구현 필요 |
 | 최근 자막 context consumer | E5 완료 | 독립 consumer group, session 격리·bounded context, 실제 Redis 재시작 복구 검증 |
-| RAG Q&A SSE | 미구현 | 정상·근거 부족·timeout·취소·scope 누출 테스트 |
+| RAG Q&A SSE | E6 Python 코어 + GMS adapter 구현 | SSE·검색 조합·GMS adapter 단위 경계·timeout·취소·scope 누출 테스트 완료. 실제 GMS smoke·원격 질문 임베딩·공유 registry·Spring E2E 필요 |
 | 용어 기능 | 보류 | CP3 indexing/Q&A 안정화 후 범위 재결정 |
 | 정제 자막 | 보류 | 실시간 자막과 분리해 2주차 이후 재검토 |
 
@@ -233,15 +233,25 @@ E2E나 운영 GPU의 STT 동시 수용량 증거가 아니다. 운영 EC2→GPU 
 
 권장 커밋: `feat: 근거 기반 RAG 답변 스트리밍`
 
-- [ ] Spring 전용 S2S 인증과 lesson/session scope를 검증한다.
-- [ ] active PPTX version과 최근 자막 context를 함께 검색한다.
-- [ ] deterministic fake로 retrieval과 SSE 계약을 먼저 테스트한다.
-- [ ] `answer.delta`, `answer.done`, `answer.error`를 순서대로 발행한다.
-- [ ] PPTX page와 caption time range citation을 반환한다.
-- [ ] 근거 부족, DB/LLM timeout, 잘못된 scope, client disconnect를 검증한다.
-- [ ] cross-lesson/session data leakage 테스트를 필수로 둔다.
+- [x] Spring 전용 S2S 인증과 lesson/session scope를 검증한다.
+- [x] active PPTX version과 최근 자막 context를 함께 검색한다.
+- [x] deterministic fake로 retrieval과 SSE 계약을 먼저 테스트한다.
+- [x] `answer.delta`, `answer.done`, `answer.error`를 순서대로 발행한다.
+- [x] PPTX page와 caption time range citation을 반환한다.
+- [x] 근거 부족, DB/LLM timeout, 잘못된 scope, client disconnect를 검증한다.
+- [x] cross-lesson/session data leakage 테스트를 필수로 둔다.
+- [x] GMS OpenAI-compatible 실제 LLM streaming adapter와 `ai/.env` secret 경계를 구현한다.
+- [ ] 원격 BGE-M3 질문 임베딩과 공유 `requestId` registry를 조립하고 LLM client 종료를 lifespan에
+  등록해 production `run()`을 연다.
 
 완료 증거: Spring proxy와 공유 fixture를 사용한 end-to-end SSE 로그.
+
+2026-07-24 Python 코어는 UUID request/citation, S2S bearer, active-version pgvector 검색, E5 자막
+문맥 조합, deterministic SSE와 timeout·취소·누출 방어 테스트까지 구현했다. GMS LLM adapter는
+`AsyncOpenAI` 비동기 stream, 고정 gateway, provider 오류 정규화와 취소 시 close까지 구현했다.
+사용자가 원격 BGE-M3 연결을 후속으로 보류했고 공유 request registry도 미구현이므로 production
+endpoint는 service 미조립 시 `503`을 유지한다. E6의 최종 완료 증거는 이 두 경계와 Spring proxy가
+연결된 뒤 기록한다.
 
 ### E7. EC2 배포와 운영 통합
 

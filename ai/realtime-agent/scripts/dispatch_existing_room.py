@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+from uuid import UUID
 
 from livekit import api
 
@@ -16,7 +17,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--room", required=True)
     parser.add_argument("--instructor", required=True)
     parser.add_argument("--session-id", required=True)
-    parser.add_argument("--lesson-id", required=True, type=int)
+    parser.add_argument("--lesson-id", required=True, type=UUID)
     parser.add_argument("--correlation-id", required=True)
     return parser.parse_args()
 

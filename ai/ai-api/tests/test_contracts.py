@@ -2,7 +2,7 @@ import json
 from pathlib import Path
 
 import pytest
-from jsonschema import Draft202012Validator
+from jsonschema import Draft202012Validator, FormatChecker
 from jsonschema.exceptions import ValidationError
 
 
@@ -14,7 +14,10 @@ def load_json(relative_path: str) -> dict:
 
 
 def validate(schema_name: str, payload: dict) -> None:
-    Draft202012Validator(load_json(f"schemas/{schema_name}")).validate(payload)
+    Draft202012Validator(
+        load_json(f"schemas/{schema_name}"),
+        format_checker=FormatChecker(),
+    ).validate(payload)
 
 
 def test_all_shared_schemas_match_json_schema_meta_schema() -> None:
@@ -45,6 +48,37 @@ def test_rag_request_rejects_deferred_roi_input() -> None:
 
     with pytest.raises(ValidationError):
         validate("rag-answer-request.schema.json", payload)
+
+
+@pytest.mark.parametrize("invalid_lesson_id", [20, "not-a-uuid"])
+def test_rag_request_rejects_non_uuid_lesson_id(invalid_lesson_id: object) -> None:
+    payload = load_json("fixtures/rag-answer-request.valid.json")
+    payload["lessonId"] = invalid_lesson_id
+
+    with pytest.raises(ValidationError):
+        validate("rag-answer-request.schema.json", payload)
+
+
+@pytest.mark.parametrize("invalid_material_id", [30, "not-a-uuid"])
+def test_rag_done_rejects_non_uuid_material_id(invalid_material_id: object) -> None:
+    payload = load_json("fixtures/answer-done.valid.json")
+    payload["data"]["sources"][0]["materialId"] = invalid_material_id
+
+    with pytest.raises(ValidationError):
+        validate("rag-answer-event.schema.json", payload)
+
+
+@pytest.mark.parametrize("invalid_session_id", [" ", "../unsafe", "한글", "a" * 129])
+def test_rag_contract_rejects_invalid_session_id(invalid_session_id: str) -> None:
+    request_payload = load_json("fixtures/rag-answer-request.valid.json")
+    request_payload["sessionId"] = invalid_session_id
+    done_payload = load_json("fixtures/answer-done.valid.json")
+    done_payload["data"]["sources"][1]["sessionId"] = invalid_session_id
+
+    with pytest.raises(ValidationError):
+        validate("rag-answer-request.schema.json", request_payload)
+    with pytest.raises(ValidationError):
+        validate("rag-answer-event.schema.json", done_payload)
 
 
 def test_error_event_requires_machine_readable_fields() -> None:
@@ -108,3 +142,14 @@ def test_rag_event_rejects_oversized_request_id() -> None:
 
     with pytest.raises(ValidationError):
         validate("rag-answer-event.schema.json", payload)
+
+
+def test_answer_delta_text_is_limited_to_ten_thousand_characters() -> None:
+    accepted = load_json("fixtures/answer-delta.valid.json")
+    accepted["data"]["text"] = "가" * 10_000
+    validate("rag-answer-event.schema.json", accepted)
+
+    rejected = load_json("fixtures/answer-delta.valid.json")
+    rejected["data"]["text"] = "가" * 10_001
+    with pytest.raises(ValidationError):
+        validate("rag-answer-event.schema.json", rejected)

@@ -241,7 +241,7 @@ Content-Type: application/json
 {
   "room": "live-session-550e8400",
   "agentName": "liveclass-realtime-stt",
-  "metadata": "{\"contractVersion\":\"1\",\"sessionId\":\"550e8400-e29b-41d4-a716-446655440000\",\"lessonId\":20,\"instructorIdentity\":\"instructor:user-42\",\"correlationId\":\"01JZ...\"}"
+  "metadata": "{\"contractVersion\":\"1\",\"sessionId\":\"550e8400-e29b-41d4-a716-446655440000\",\"lessonId\":\"22222222-2222-4222-8222-222222222222\",\"instructorIdentity\":\"instructor:user-42\",\"correlationId\":\"01JZ...\"}"
 }
 ```
 
@@ -257,7 +257,7 @@ LiveKit wire API는 `agent_name`과 `agentName`을 모두 받을 수 있지만, 
 {
   "contractVersion": "1",
   "sessionId": "550e8400-e29b-41d4-a716-446655440000",
-  "lessonId": 20,
+  "lessonId": "22222222-2222-4222-8222-222222222222",
   "instructorIdentity": "instructor:user-42",
   "correlationId": "01JZ..."
 }
@@ -326,6 +326,7 @@ LiveKit Agents framework는 선택된 agent server에서 job을 실행하고 ent
 
 ```python
 import json
+from uuid import UUID
 
 from livekit.agents import AutoSubscribe, JobContext
 
@@ -338,7 +339,7 @@ async def realtime_stt_job(ctx: JobContext) -> None:
         raise ValueError("unsupported dispatch metadata contractVersion")
 
     session_id = metadata["sessionId"]
-    lesson_id = metadata["lessonId"]
+    lesson_id = UUID(metadata["lessonId"])
     instructor_identity = metadata["instructorIdentity"]
     correlation_id = metadata["correlationId"]
 

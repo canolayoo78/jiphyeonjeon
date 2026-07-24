@@ -26,9 +26,9 @@ def job() -> MaterialJob:
             "idempotencyKey": "key-1",
             "taskType": "MATERIAL_INDEX",
             "tenantId": "tenant-1",
-            "courseId": 1,
-            "lessonId": 2,
-            "materialId": 3,
+            "courseId": "11111111-1111-4111-8111-111111111111",
+            "lessonId": "22222222-2222-4222-8222-222222222222",
+            "materialId": "33333333-3333-4333-8333-333333333333",
             "materialVersion": 1,
             "inputRef": {"bucket": "materials", "objectKey": "one.pptx"},
             "correlationId": "correlation-1",
@@ -54,6 +54,8 @@ async def test_callback_uses_contract_body_stable_id_and_hmac(monkeypatch) -> No
     payload = json.loads(first.content)
     STATUS_VALIDATOR.validate(payload)
     assert payload["status"] == "SUCCEEDED"
+    assert payload["lessonId"] == "22222222-2222-4222-8222-222222222222"
+    assert payload["materialId"] == "33333333-3333-4333-8333-333333333333"
     assert "error" not in payload
     assert first.headers["Idempotency-Key"] == payload["eventId"]
     assert first.headers["Idempotency-Key"] == second.headers["Idempotency-Key"]

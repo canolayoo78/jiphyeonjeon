@@ -1,6 +1,7 @@
 import pytest
 from pydantic import ValidationError
 
+import app.config as config_module
 from app.config import Settings, load_settings
 
 
@@ -45,7 +46,48 @@ def test_rejects_invalid_caption_redis_settings() -> None:
         Settings(internal_token="x" * 32, replica_count=2)
 
 
-def test_load_settings_fails_when_required_environment_is_missing(monkeypatch) -> None:
+def test_load_settings_reads_shared_ai_env_and_process_env_wins(monkeypatch, tmp_path) -> None:
+    env_file = tmp_path / ".env"
+    env_file.write_text(
+        "\n".join(
+            [
+                f"AI_API_INTERNAL_TOKEN={'f' * 32}",
+                "AI_API_GMS_API_KEY=file-gms-key",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(config_module, "AI_ENV_FILE", env_file)
+    monkeypatch.delenv("AI_API_INTERNAL_TOKEN", raising=False)
+    monkeypatch.setenv("AI_API_GMS_API_KEY", "process-gms-key")
+    load_settings.cache_clear()
+
+    settings = load_settings()
+
+    assert settings.internal_token.get_secret_value() == "f" * 32
+    assert settings.gms_api_key is not None
+    assert settings.gms_api_key.get_secret_value() == "process-gms-key"
+    assert "process-gms-key" not in repr(settings)
+    load_settings.cache_clear()
+
+
+@pytest.mark.parametrize("blank_key", ["", "   "])
+def test_blank_gms_key_is_treated_as_unconfigured(blank_key: str) -> None:
+    settings = Settings(internal_token="x" * 32, gms_api_key=blank_key)
+
+    assert settings.gms_api_key is None
+
+
+def test_rejects_gms_key_with_surrounding_whitespace() -> None:
+    with pytest.raises(ValidationError):
+        Settings(internal_token="x" * 32, gms_api_key=" key-with-space ")
+
+
+def test_load_settings_fails_when_required_environment_is_missing(
+    monkeypatch,
+    tmp_path,
+) -> None:
+    monkeypatch.setattr(config_module, "AI_ENV_FILE", tmp_path / "missing.env")
     monkeypatch.delenv("AI_API_INTERNAL_TOKEN", raising=False)
     load_settings.cache_clear()
 

@@ -3,6 +3,7 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict
+from uuid import UUID
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -333,7 +334,7 @@ def _normalize_vector(values: Sequence[float]) -> list[float]:
     return [float(value) / norm for value in values]
 
 
-async def _lock_material(connection, tenant_id: str, material_id: int) -> None:
+async def _lock_material(connection, tenant_id: str, material_id: UUID) -> None:
     await connection.execute(
         text("SELECT pg_advisory_xact_lock(hashtextextended(:material_key, 0))"),
         {"material_key": f"{tenant_id}:{material_id}"},

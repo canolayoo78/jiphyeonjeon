@@ -27,7 +27,8 @@ class FakeContext:
                 "id": "job-1",
                 "room": FakeRoomRef("room-1"),
                 "metadata": (
-                    '{"contractVersion":"1","sessionId":"session-1","lessonId":20,'
+                    '{"contractVersion":"1","sessionId":"session-1",'
+                    '"lessonId":"22222222-2222-4222-8222-222222222222",'
                     '"instructorIdentity":"instructor:1","correlationId":"trace-1"}'
                 ),
             },

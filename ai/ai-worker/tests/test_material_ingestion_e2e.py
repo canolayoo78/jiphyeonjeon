@@ -2,7 +2,7 @@ import asyncio
 import os
 from collections.abc import Sequence
 from pathlib import Path
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import aio_pika
 import pytest
@@ -34,6 +34,10 @@ RABBITMQ_URL = os.getenv("AI_WORKER_TEST_RABBITMQ_URL")
 MINIO_ENDPOINT = os.getenv("AI_WORKER_TEST_MINIO_ENDPOINT")
 PPTX_PATH = os.getenv("AI_WORKER_TEST_PPTX_PATH")
 RUN_E2E = os.getenv("AI_WORKER_RUN_E2E") == "1"
+COURSE_ID = UUID("11111111-1111-4111-8111-111111111111")
+LESSON_ID = UUID("22222222-2222-4222-8222-222222222222")
+MATERIAL_ID = UUID("33333333-3333-4333-8333-333333333333")
+MISSING_MATERIAL_ID = UUID("99999999-9999-4999-8999-999999999999")
 
 pytestmark = pytest.mark.skipif(
     not all((DATABASE_URL, RABBITMQ_URL, MINIO_ENDPOINT, PPTX_PATH, RUN_E2E)),
@@ -181,9 +185,9 @@ def _index_job(bucket: str, object_key: str) -> MaterialJob:
             "idempotencyKey": "e4-material-123-v1-index",
             "taskType": "MATERIAL_INDEX",
             "tenantId": "e4-test",
-            "courseId": 10,
-            "lessonId": 20,
-            "materialId": 123,
+            "courseId": str(COURSE_ID),
+            "lessonId": str(LESSON_ID),
+            "materialId": str(MATERIAL_ID),
             "materialVersion": 1,
             "inputRef": {"bucket": bucket, "objectKey": object_key},
             "correlationId": "e4-correlation-1",
@@ -236,10 +240,11 @@ async def _assert_happy_material_lifecycle(
                     FROM ai.material_version mv
                     JOIN ai.document_chunk dc ON dc.material_version_id = mv.id
                     JOIN ai.chunk_embedding ce ON ce.chunk_id = dc.id
-                    WHERE mv.tenant_id = 'e4-test' AND mv.material_id = 123
+                    WHERE mv.tenant_id = 'e4-test' AND mv.material_id = :material_id
                     GROUP BY mv.state
                     """
-                )
+                ),
+                {"material_id": MATERIAL_ID},
             )
         ).one()
     assert stored[0] == "ACTIVE"
@@ -290,7 +295,7 @@ async def _assert_retry_and_dead_letter_delivery(
         update={
             "jobId": "e4-missing-3",
             "idempotencyKey": "e4-material-999-v1-index",
-            "materialId": 999,
+            "materialId": MISSING_MATERIAL_ID,
             "inputRef": InputRef(bucket=bucket, objectKey="materials/999/v1.pptx"),
             "correlationId": "e4-correlation-3",
         }

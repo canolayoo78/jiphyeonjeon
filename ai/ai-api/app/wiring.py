@@ -2,6 +2,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from app.adapters.gms_openai_answer import GmsOpenAIAnswerModel
 from app.adapters.redis_caption_consumer import (
     CaptionConsumerState,
     RedisCaptionConsumer,
@@ -43,3 +44,14 @@ def build_caption_services(settings: Settings) -> CaptionServices:
         socket_timeout_seconds=settings.redis_socket_timeout_seconds,
     )
     return CaptionServices(store=store, consumer=consumer, state=state)
+
+
+def build_answer_model(settings: Settings) -> GmsOpenAIAnswerModel:
+    if settings.gms_api_key is None:
+        raise ValueError("AI_API_GMS_API_KEY is required to build the GMS answer model")
+    return GmsOpenAIAnswerModel(
+        api_key=settings.gms_api_key.get_secret_value(),
+        model=settings.gms_model,
+        max_output_tokens=settings.gms_max_output_tokens,
+        timeout_seconds=settings.gms_timeout_seconds,
+    )

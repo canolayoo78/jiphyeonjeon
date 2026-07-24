@@ -1,1 +1,1 @@
-{"event":"answer.done","data":{"requestId":"request-1","sources":[{"type":"PPTX","materialId":123,"page":4},{"type":"CAPTION","sessionId":"session-1","startMs":550000,"endMs":590000}]}}
+{"event":"answer.done","data":{"requestId":"request-1","sources":[{"type":"PPTX","materialId":"33333333-3333-4333-8333-333333333333","page":4},{"type":"CAPTION","sessionId":"session-1","startMs":550000,"endMs":590000}]}}

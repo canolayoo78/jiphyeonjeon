@@ -62,7 +62,7 @@ async def run_room_job(
 
     context.log_context_fields = {
         "session_id": metadata.session_id,
-        "lesson_id": metadata.lesson_id,
+        "lesson_id": str(metadata.lesson_id),
         "room_name": room_name,
         "job_id": context.job.id,
         "worker_id": context.worker_id,

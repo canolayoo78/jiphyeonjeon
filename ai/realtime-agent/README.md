@@ -78,7 +78,7 @@ uv run python scripts/dispatch_existing_room.py `
   --room stt-test `
   --instructor av-bot `
   --session-id manual-stt-1 `
-  --lesson-id 1 `
+  --lesson-id 22222222-2222-4222-8222-222222222222 `
   --correlation-id manual-stt-1
 ```
 

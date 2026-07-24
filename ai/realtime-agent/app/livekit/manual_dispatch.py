@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from typing import Protocol
+from uuid import UUID
 
 from livekit import api
 
@@ -28,7 +29,7 @@ class ManualDispatchRequest:
     room_name: str
     agent_name: str
     session_id: str
-    lesson_id: int
+    lesson_id: UUID
     instructor_identity: str
     correlation_id: str
 
@@ -37,7 +38,7 @@ class ManualDispatchRequest:
             {
                 "contractVersion": "1",
                 "sessionId": self.session_id,
-                "lessonId": self.lesson_id,
+                "lessonId": str(self.lesson_id),
                 "instructorIdentity": self.instructor_identity,
                 "correlationId": self.correlation_id,
             },

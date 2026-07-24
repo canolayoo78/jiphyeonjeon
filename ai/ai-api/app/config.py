@@ -1,11 +1,14 @@
 from functools import lru_cache
+from pathlib import Path
 from typing import Literal, Self
 from urllib.parse import urlparse
 
-from pydantic import Field, SecretStr
-from pydantic import model_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from redis.asyncio.connection import parse_url as parse_redis_url
+
+
+AI_ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
 
 
 class Settings(BaseSettings):
@@ -29,6 +32,20 @@ class Settings(BaseSettings):
     redis_reconnect_max_seconds: float = Field(default=5.0, gt=0, le=300)
     redis_connect_timeout_seconds: float = Field(default=2.0, gt=0, le=30)
     redis_socket_timeout_seconds: float = Field(default=15.0, gt=0, le=120)
+    gms_api_key: SecretStr | None = None
+    gms_model: str = Field(default="gpt-4.1", min_length=1, max_length=128)
+    gms_max_output_tokens: int = Field(default=1_024, ge=1, le=8_192)
+    gms_timeout_seconds: float = Field(default=55.0, gt=0, le=120)
+
+    @field_validator("gms_api_key", mode="before")
+    @classmethod
+    def empty_gms_key_is_unset(cls, value: object) -> object:
+        if isinstance(value, str):
+            if not value.strip():
+                return None
+            if value != value.strip():
+                raise ValueError("GMS API key must not have surrounding whitespace")
+        return value
 
     @model_validator(mode="after")
     def validate_caption_runtime(self) -> Self:
@@ -54,4 +71,7 @@ class Settings(BaseSettings):
 
 @lru_cache
 def load_settings() -> Settings:
-    return Settings()  # type: ignore[call-arg]
+    return Settings(  # type: ignore[call-arg]
+        _env_file=AI_ENV_FILE,
+        _env_file_encoding="utf-8",
+    )

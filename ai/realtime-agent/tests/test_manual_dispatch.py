@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
+from uuid import UUID
 
 import pytest
 from livekit import api
@@ -52,7 +53,7 @@ def request() -> ManualDispatchRequest:
         room_name="stt-test",
         agent_name="liveclass-realtime-stt",
         session_id="session-1",
-        lesson_id=1,
+        lesson_id=UUID("22222222-2222-4222-8222-222222222222"),
         instructor_identity="av-bot",
         correlation_id="manual-1",
     )
@@ -66,6 +67,9 @@ async def test_creates_dispatch_only_after_room_and_microphone_verification() ->
     assert dispatch.id == "dispatch-1"
     assert service.created[0].room == "stt-test"
     assert service.created[0].agent_name == "liveclass-realtime-stt"
+    assert '"lessonId":"22222222-2222-4222-8222-222222222222"' in (
+        service.created[0].metadata
+    )
 
 
 async def test_rejects_unknown_room_without_creating_dispatch() -> None:

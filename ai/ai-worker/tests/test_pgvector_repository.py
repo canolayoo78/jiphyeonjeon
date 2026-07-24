@@ -2,6 +2,7 @@ import asyncio
 import os
 from collections.abc import AsyncIterator
 from dataclasses import replace
+from uuid import UUID
 
 import pytest
 from alembic import command
@@ -19,15 +20,19 @@ from app.config import load_settings
 DATABASE_URL = os.getenv("AI_WORKER_TEST_DATABASE_URL")
 pytestmark = pytest.mark.skipif(not DATABASE_URL, reason="integration database is not configured")
 
+COURSE_ID = UUID("11111111-1111-4111-8111-111111111111")
+LESSON_ID = UUID("22222222-2222-4222-8222-222222222222")
+MATERIAL_ID = UUID("33333333-3333-4333-8333-333333333333")
+
 
 def _material(version: int) -> StagedMaterial:
     return StagedMaterial(
         job_id=f"job-{version}",
         idempotency_key=f"material-123-v{version}",
         tenant_id="tenant-test",
-        course_id=10,
-        lesson_id=20,
-        material_id=123,
+        course_id=COURSE_ID,
+        lesson_id=LESSON_ID,
+        material_id=MATERIAL_ID,
         material_version=version,
         source_bucket="lecture-materials",
         source_object_key="lessons/20/materials/123.pptx",
@@ -219,7 +224,10 @@ async def test_ai_runtime_role_cannot_write_core_schema(database_engine: AsyncEn
                   material_id, material_version, status, correlation_id
                 ) VALUES (
                   'permission-job', 'permission-key', 'MATERIAL_DELETE', 'permission-test',
-                  1, 1, 1, 1, 'RUNNING', 'permission-correlation'
+                  '11111111-1111-4111-8111-111111111111',
+                  '22222222-2222-4222-8222-222222222222',
+                  '33333333-3333-4333-8333-333333333333',
+                  1, 'RUNNING', 'permission-correlation'
                 )
                 """
             )

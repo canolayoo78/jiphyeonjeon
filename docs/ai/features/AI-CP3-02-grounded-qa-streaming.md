@@ -4,7 +4,7 @@ feature_name: "근거 기반 Q&A 스트리밍"
 services:
   - "ai-api"
 milestone: "CP3"
-status: "mvp-draft"
+status: "in-progress"
 owner: "AI"
 last_updated: "2026-07-21"
 triggers:
@@ -17,6 +17,7 @@ related_decisions:
   - "songjeongki ADR-0006"
   - "songjeongki ADR-0011"
   - "songjeongki ADR-0014"
+  - "canola ADR-0026"
 ---
 
 # 근거 기반 Q&A 스트리밍
@@ -77,7 +78,7 @@ sequenceDiagram
         Model-->>API: answer tokens
         API-->>Spring: SSE answer + citation + done
     else 근거 부족
-        API-->>Spring: SSE insufficient + done
+        API-->>Spring: SSE insufficient
     end
 ```
 
@@ -114,7 +115,8 @@ sequenceDiagram
 | 근거 없음 | 정상적인 insufficient 결과 | 재시도 없음 | `INSUFFICIENT_EVIDENCE` |
 | LLM timeout/rate limit | stream 오류 종료, 미완성 답변 표시 | 정책 범위 내 provider retry | model error와 retry count |
 | Spring 연결 종료 | downstream retrieval·model 생성을 즉시 취소 | 자동 재연결 없음 | cancelled count/cost |
-| 잘못된 scope/input | model 호출 전 `400`, scope 부재·불일치는 `404`로 거부 | 재시도 없음 | correlation ID |
+| 잘못된 input | ai-api가 model 호출 전 `400`으로 거부 | 재시도 없음 | correlation ID |
+| 권한 없음·lesson/session 관계 불일치 | `core` 정본을 가진 Spring이 ai-api 호출 전 `404`로 거부. ai-api는 반환 evidence의 PPTX lesson·caption session scope를 재검사 | 재시도 없음 | correlation ID |
 
 Q&A 장애는 라이브 영상·채팅·자막과 다시보기 재생을 중단시키지 않는다.
 
@@ -134,8 +136,9 @@ Q&A 장애는 라이브 영상·채팅·자막과 다시보기 재생을 중단�
 
 - [x] internal endpoint, S2S 인증, request와 SSE event가 `CONTRACT.md`에 확정돼 있다.
 - [ ] Spring proxy와 Python producer의 계약 테스트가 통과한다.
-- [ ] cross-lesson/session data leakage 테스트가 통과한다.
-- [ ] 정상 답변, 근거 부족, DB/LLM timeout, client disconnect, 잘못된 scope를 검증한다.
+- [x] Python의 cross-lesson/session data leakage 테스트가 통과한다.
+- [x] Python producer에서 정상 답변, 근거 부족, DB/LLM timeout, client disconnect, 잘못된 scope를 검증한다.
+- [ ] 재시작 뒤에도 동일 `requestId`를 거부하는 공유·영속 registry와 model run 추적을 연결한다.
 - [ ] 고정 RAG 평가셋의 retrieval·citation·groundedness·latency 기준을 만족한다.
 - [ ] Python endpoint가 브라우저에 직접 노출되지 않음을 배포 설정에서 검증한다.
 
@@ -145,11 +148,19 @@ Q&A 장애는 라이브 영상·채팅·자막과 다시보기 재생을 중단�
 |---|---|---|
 | internal API/SSE 정본화 | **확정:** `CONTRACT.md §3-6`과 공유 fixture를 사용 | 계약 변경 시 공동 수정 |
 | context window | 최초 기본값은 `contextTimeMs` 이전 5분, 실측 후 조정 | 후속 평가 ADR |
-| retrieval | 최초 기본값: vector top-k 8, score threshold는 평가셋으로 조정, reranker 없음 | 후속 평가 ADR |
+| retrieval | 최초 기본값: RRF top-k 8. RRF는 정렬에만 사용하고 cosine `0.25` 이상 또는 lexical match가 있는 후보만 채택. 절대 relevance threshold는 평가셋으로 조정, reranker 없음 | 후속 평가 ADR |
 | 자료 변경 | 라이브 중 변경 금지 전제를 해제할 때 질문 시작 active version pinning·구 version 보존·재색인 완료 전환을 설계 | 후속 데이터 ADR |
 | ROI | MVP 제외. 크기, MIME, 보존, vision 처리 범위 | 후속 보안/계약 |
 | 질문 기록 | MVP 미저장. 필요 시 Spring/Python 역할과 보존 기간 | 후속 개인정보/스키마 계약 |
+| 자막 citation 시작점 | 현재 E5 event에는 `audioEndMs`만 있어 선택된 첫 delta의 끝 시각을 `startMs`로 사용. 정확한 발화 시작점이 필요하면 caption 계약 확장 | 후속 자막 계약 |
 
 ## 8. 구현 메모
 
-현재 체크아웃에는 FastAPI application과 RAG 구현이 없다.
+FastAPI internal SSE endpoint, request 중복 방지, active PPTX hybrid retrieval, E5 최근 자막 조합,
+citation과 terminal event 순서, timeout·취소·scope 누출 방어를 구현했다. 실제 PostgreSQL 검색은
+격리 DB 통합 테스트까지 통과했다.
+
+운영 `run()`에는 아직 RAG service를 주입하지 않는다. ADR-0025의 원격 BGE-M3 질문 임베딩
+adapter와 실제 LLM streaming adapter, Spring proxy end-to-end가 남아 있으며 이 경로는 완료 전까지
+`503`으로 명시적으로 닫혀 있다. 현재 bounded in-memory request registry는 테스트·로컬용이며
+production에는 재시작을 견디는 공유 registry가 필요하다.

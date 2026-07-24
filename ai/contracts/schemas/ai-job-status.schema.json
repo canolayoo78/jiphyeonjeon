@@ -10,8 +10,8 @@
     "eventId": {"type": "string", "minLength": 1, "maxLength": 128},
     "eventType": {"const": "AI_JOB_STATUS"},
     "jobId": {"type": "string", "minLength": 1, "maxLength": 128},
-    "lessonId": {"type": "integer", "minimum": 1},
-    "materialId": {"type": "integer", "minimum": 1},
+    "lessonId": {"$ref": "#/$defs/domainId"},
+    "materialId": {"$ref": "#/$defs/domainId"},
     "materialVersion": {"type": "integer", "minimum": 1},
     "status": {"enum": ["SUCCEEDED", "FAILED"]},
     "occurredAt": {"type": "string", "format": "date-time"},
@@ -25,6 +25,9 @@
         "retryable": {"type": "boolean"}
       }
     }
+  },
+  "$defs": {
+    "domainId": {"type": "string", "format": "uuid", "minLength": 36, "maxLength": 36}
   },
   "oneOf": [
     {"properties": {"status": {"const": "SUCCEEDED"}}, "not": {"required": ["error"]}},

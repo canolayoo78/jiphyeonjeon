@@ -3,10 +3,15 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 import uvicorn
-from fastapi import FastAPI, Response, status
+from fastapi import FastAPI, Request, Response, status
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 
+from app.api import RAG_STREAM_PATH, create_rag_router
 from app.config import Settings, load_settings
 from app.logging_config import configure_logging
+from app.rag import RagAnswerService
 from app.runtime import CaptionRuntime, RuntimeState
 from app.wiring import CaptionServices, build_caption_services
 
@@ -17,6 +22,7 @@ def create_app(
     settings: Settings | None = None,
     runtime: RuntimeState | None = None,
     caption_services: CaptionServices | None = None,
+    rag_service: RagAnswerService | None = None,
 ) -> FastAPI:
     resolved_settings = settings or load_settings()
     resolved_runtime = runtime or RuntimeState()
@@ -45,6 +51,24 @@ def create_app(
             logger.info("ai-api stopped", extra={"event": "service.stopped"})
 
     app = FastAPI(title="LiveClass AI API", lifespan=lifespan)
+    app.include_router(
+        create_rag_router(
+            rag_service,
+            internal_token=resolved_settings.internal_token.get_secret_value(),
+        )
+    )
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_error_handler(
+        request: Request,
+        exc: RequestValidationError,
+    ) -> Response:
+        if request.url.path == RAG_STREAM_PATH:
+            return JSONResponse(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                content={"detail": "invalid RAG request"},
+            )
+        return await request_validation_exception_handler(request, exc)
 
     @app.get("/healthz")
     async def health() -> dict[str, str]:
@@ -74,6 +98,7 @@ def create_app(
     app.state.runtime = resolved_runtime
     app.state.caption_runtime = caption_runtime
     app.state.caption_services = caption_services
+    app.state.rag_service = rag_service
     return app
 
 
