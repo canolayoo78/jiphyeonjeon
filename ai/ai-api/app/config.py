@@ -32,10 +32,25 @@ class Settings(BaseSettings):
     redis_reconnect_max_seconds: float = Field(default=5.0, gt=0, le=300)
     redis_connect_timeout_seconds: float = Field(default=2.0, gt=0, le=30)
     redis_socket_timeout_seconds: float = Field(default=15.0, gt=0, le=120)
+    database_url: str | None = None
+    embedding_base_url: str | None = None
+    embedding_token: SecretStr | None = None
+    embedding_model: str = "BAAI/bge-m3"
+    embedding_revision: str = "5617a9f"
+    embedding_timeout_seconds: float = Field(default=8.0, gt=0, le=120)
     gms_api_key: SecretStr | None = None
     gms_model: str = Field(default="gpt-4.1", min_length=1, max_length=128)
     gms_max_output_tokens: int = Field(default=1_024, ge=1, le=8_192)
     gms_timeout_seconds: float = Field(default=55.0, gt=0, le=120)
+
+    @field_validator("replica_count", mode="before")
+    @classmethod
+    def parse_single_replica_from_environment(cls, value: object) -> object:
+        # Container environment values are strings. Preserve the Literal[1] invariant while
+        # allowing its only valid deployment representation.
+        if value == "1":
+            return 1
+        return value
 
     @field_validator("gms_api_key", mode="before")
     @classmethod

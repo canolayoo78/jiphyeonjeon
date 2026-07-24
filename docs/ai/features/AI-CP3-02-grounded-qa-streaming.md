@@ -22,7 +22,7 @@ related_decisions:
 
 # 근거 기반 Q&A 스트리밍
 
-> 기능 목록: [README.md](../README.md) · 정본 계약: [CONTRACT §3-6](../../CONTRACT.md#3-6-spring--ai-api-rag-qa-http--sse) · 구현 설명: [질문](../AI-BACKEND-INTEGRATION.md#3-3-챗봇-질문), [SSE](../AI-BACKEND-INTEGRATION.md#4-1-챗봇-sse) · 서비스 경계: [songjeongki ADR-0011](../../decisions/songjeongki/0011-ai-three-services.md)
+> 기능 목록: [README.md](../README.md) · 정본 계약: [CONTRACT §3-6](../../CONTRACT.md#3-6-spring--ai-api-근거-기반-qa-http--sse) · 구현 설명: [질문](../AI-BACKEND-INTEGRATION.md#3-3-챗봇-질문), [SSE](../AI-BACKEND-INTEGRATION.md#4-1-챗봇-sse) · 서비스 경계: [songjeongki ADR-0011](../../decisions/songjeongki/0011-ai-three-services.md)
 
 ## 1. 기능 경계
 
@@ -50,9 +50,9 @@ related_decisions:
 | 구분 | 내용 | 계약 |
 |---|---|---|
 | Trigger | 권한 검증을 끝낸 Spring의 internal HTTP 요청 | `POST /internal/v1/rag/answers:stream` |
-| Input | request 식별자, lesson/session scope, 질문, 현재 세션 시각. ROI는 MVP 제외 | [CONTRACT §3-6](../../CONTRACT.md#3-6-spring--ai-api-rag-qa-http--sse) |
+| Input | request 식별자, lesson/session scope, 질문, 현재 세션 시각. ROI는 MVP 제외 | [CONTRACT §3-6](../../CONTRACT.md#3-6-spring--ai-api-근거-기반-qa-http--sse) |
 | Output | 답변 조각, 사용 근거, 정상/근거 부족/오류 종료 | [연동 초안 §4-1](../AI-BACKEND-INTEGRATION.md#4-1-챗봇-sse) |
-| Completion | 정확히 하나의 `answer.done|answer.insufficient|answer.error` 전달 | [CONTRACT §3-6](../../CONTRACT.md#3-6-spring--ai-api-rag-qa-http--sse) |
+| Completion | 정확히 하나의 `answer.done|answer.insufficient|answer.error` 전달 | [CONTRACT §3-6](../../CONTRACT.md#3-6-spring--ai-api-근거-기반-qa-http--sse) |
 
 ### MVP 확정 계약
 

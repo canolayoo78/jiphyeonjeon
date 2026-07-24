@@ -177,10 +177,13 @@ async def test_unexpected_retrieval_failure_emits_only_sanitized_error(
         ("MODEL_UNAVAILABLE", True),
         ("MODEL_AUTH_FAILED", False),
         ("MODEL_CONFIGURATION_ERROR", False),
+        ("EMBEDDING_TIMEOUT", True),
+        ("EMBEDDING_UNAVAILABLE", True),
+        ("EMBEDDING_CONFIGURATION_ERROR", False),
     ],
 )
 @async_test
-async def test_model_failure_after_delta_ends_with_one_safe_error(
+async def test_adapter_failure_after_delta_ends_with_one_safe_error(
     code: str,
     retryable: bool,
 ) -> None:

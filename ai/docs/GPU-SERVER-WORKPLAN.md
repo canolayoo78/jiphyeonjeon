@@ -28,7 +28,7 @@ LiveKit named-agent job
 → provider/audio/callback 종료 및 lease 해제
 ```
 
-### 2.2 BGE-M3 embedding — 목표 구조, 원격 runtime 미구현
+### 2.2 BGE-M3 embedding — 로컬 runtime 구현, GPU 서버 배포 미검증
 
 ```text
 ai-worker 또는 ai-api의 authenticated bounded request
@@ -39,8 +39,8 @@ ai-worker 또는 ai-api의 authenticated bounded request
 ```
 
 PPTX 다운로드·파싱·청킹, RabbitMQ ACK/retry/DLQ, pgvector 저장과 callback은 계속 EC2가 담당한다.
-현재는 동일 adapter를 로컬 RTX 4050에서 실행해 CUDA 경로만 검증하고, 원격 transport와 runtime은
-후속 구현한다.
+인증 HTTP transport와 runtime은 `ai/bge-runtime`, 질문 client는 `ai-api`에 구현했다. 현재 증거는
+로컬 RTX 4050뿐이며 GPU 서버 network/secret/deployment 검증은 후속이다.
 
 ## 3. 현재 구현 수준
 
@@ -52,7 +52,7 @@ PPTX 다운로드·파싱·청킹, RabbitMQ ACK/retry/DLQ, pgvector 저장과 ca
 | 교체 가능한 STT registry | 부분 구현 | stub/OpenAI/Nemotron 계약 테스트 있음 |
 | Nemotron CUDA 실행 | 부분 구현 | CUDA 전용 dependency 고정. H200 load·전사·VRAM 증거 필요 |
 | BGE-M3 로컬 CUDA adapter | 완료 | RTX 4050, torch 2.13.0+cu130, 17 chunks, peak allocated 2185.1 MiB smoke 통과 |
-| BGE-M3 원격 inference runtime | 미구현 | transport, 인증, timeout, bounded batch/concurrency 구현 필요 |
+| BGE-M3 원격 inference runtime | 로컬 구현 | 인증·timeout·batch/직렬화 구현. GPU 서버 배포 증거 필요 |
 | Redis caption publisher | 부분 구현 | async `XADD` 코드·fake 테스트 있음. EC2 Redis 실제 호출 필요 |
 | Redis session lease | 부분 구현 | 코드·단위 테스트 있음. 두 job 경쟁 통합 테스트 필요 |
 | Spring lifecycle callback 송신 | 부분 구현 | HMAC 코드·단위 테스트 있음. EC2 endpoint 왕복 필요 |
@@ -74,16 +74,18 @@ PPTX 다운로드·파싱·청킹, RabbitMQ ACK/retry/DLQ, pgvector 저장과 ca
 - [ ] 앱 Redis와 LiveKit 전용 Redis 주소를 혼동하지 않는다.
 - [ ] `uv run ruff check app tests`와 `uv run pytest` 결과를 저장한다.
 
-### BGE runtime 배포물 — 미구현
+### BGE runtime 배포물 — 코드 구현, 배포 미검증
 
-- [ ] STT 프로세스와 분리된 BGE model-serving package, `pyproject.toml`, `uv.lock`을 만든다.
-- [ ] inference server entrypoint와 graceful shutdown을 구현한다.
-- [ ] `/healthz`는 프로세스 생존, `/readyz`는 CUDA·고정 revision 모델 적재 완료를 판정한다.
-- [ ] EC2 client 전용 인증, 사설 endpoint와 source 제한을 구성한다.
+- [x] STT 프로세스와 분리된 BGE model-serving package, `pyproject.toml`, `uv.lock`을 만든다.
+- [x] inference server entrypoint와 container 종료 경계를 구현한다.
+- [x] `/healthz`는 프로세스 생존, `/readyz`는 CUDA·고정 revision 모델 적재 완료를 판정한다.
+- [x] bearer 인증, model/revision, batch/text 제한과 순서·shape 계약을 구현한다.
+- [ ] GPU 서버의 사설 endpoint, source 제한과 secret store를 구성한다.
 - [ ] 배포 증거로 revision, CUDA/driver, startup time, health/readiness, peak VRAM을 남긴다.
 
-현재 `ai-worker`의 local adapter가 이 원격 배포물은 아니다. 위 항목이 완료되기 전에는 EC2에서
-`ai-worker` 전체를 GPU 서버로 옮기거나 local adapter를 운영 경계로 간주하지 않는다.
+현재 `ai-worker`는 아직 자체 local adapter를 사용한다. GPU runtime과 동시에 기동하면 6GB에서 모델이
+중복 적재되므로 로컬 profile을 분리한다. EC2에서 `ai-worker` 전체를 GPU 서버로 옮기거나 local
+adapter를 운영 경계로 간주하지 않는다.
 
 위 명령은 깨끗한 Linux/CI 기준이다. Windows에서 시스템 temp ACL 오류가 있으면
 `uv run pytest --basetemp=.pytest-tmp`를 사용하고 `.pytest-tmp/`는 Git에 포함하지 않는다.
@@ -110,10 +112,11 @@ Spring 요청으로 입력만 먼저 닫고 flush하는 end-to-end 완료는 체
 ### BGE-M3 inference
 
 - [x] 로컬 RTX 4050에서 실제 PPTX 전체 chunk가 CUDA로 처리되고 1024차원 unit norm인지 확인했다.
-- [ ] EC2의 `EmbeddingPort`와 GPU remote adapter 사이 내부 계약을 확정한다.
-- [ ] request body 크기, batch size, 동시성, queue wait와 timeout을 제한한다.
-- [ ] 요청 model revision이 적재 revision과 다르면 명시적으로 거부한다.
-- [ ] `ai-worker`와 `ai-api` 요청 순서가 응답 vector 순서와 동일한지 계약 테스트한다.
+- [x] ai-api `EmbeddingPort`와 GPU runtime 사이 내부 HTTP 계약을 확정한다.
+- [x] request batch/text 크기, 직렬 추론과 client timeout을 제한한다.
+- [x] 요청 model revision이 적재 revision과 다르면 명시적으로 거부한다.
+- [x] ai-api 요청 순서가 응답 vector 순서와 동일한지 계약 테스트한다.
+- [ ] ai-worker도 같은 runtime client로 전환해 GPU 모델 중복 적재를 제거한다.
 - [ ] GPU 장애 시 active material version을 유지하고 worker retry/DLQ로 수렴하는지 확인한다.
 - [ ] STT와 BGE를 동시에 실행해 peak VRAM, 첫 자막 지연, embedding 처리량을 기록한다.
 - [ ] BGE runtime 로그에 원문 text와 vector가 기록되지 않는지 확인한다.

@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import signal
+from collections.abc import Awaitable
 
 import uvicorn
 
@@ -22,14 +23,64 @@ def make_stop_handler(stop_event: asyncio.Event, server: uvicorn.Server):
     return request_stop
 
 
-def register_signal_handlers(
-    loop: asyncio.AbstractEventLoop, request_stop
-) -> None:
+def register_signal_handlers(loop: asyncio.AbstractEventLoop, request_stop) -> None:
     for signal_name in (signal.SIGINT, signal.SIGTERM):
         try:
             loop.add_signal_handler(signal_name, request_stop)
         except (NotImplementedError, RuntimeError):
             pass
+
+
+async def _observe_failure(
+    awaitable: Awaitable[object],
+    failures: list[BaseException],
+) -> object:
+    try:
+        return await awaitable
+    except asyncio.CancelledError:
+        raise
+    except BaseException as exc:
+        if not failures:
+            failures.append(exc)
+        raise
+
+
+async def _stop_service_tasks(
+    tasks: set[asyncio.Task[object]],
+    *,
+    timeout_seconds: float,
+) -> None:
+    _, pending = await asyncio.wait(tasks, timeout=timeout_seconds)
+    if pending:
+        logger.error(
+            "ai-worker shutdown deadline exceeded",
+            extra={
+                "event": "service.shutdown_timeout",
+                "error_code": "WORKER_SHUTDOWN_TIMEOUT",
+            },
+        )
+        for task in pending:
+            task.cancel()
+
+        # Give cooperative coroutines one scheduling turn to observe cancellation, but do not
+        # add an unbounded gather after the configured deadline. A task that suppresses
+        # cancellation is left for Docker's process-level stop grace and eventual SIGKILL.
+        await asyncio.sleep(0)
+        for task in pending:
+            task.add_done_callback(_consume_task_result)
+
+        # Cancelling an awaiter around asyncio.to_thread cannot stop an active CUDA
+        # inference thread. The container stop grace followed by SIGKILL remains the
+        # hard process-level deadline for that case.
+    else:
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+
+def _consume_task_result(task: asyncio.Task[object]) -> None:
+    try:
+        task.result()
+    except BaseException:
+        pass
 
 
 async def run_worker(settings: Settings) -> None:
@@ -44,24 +95,48 @@ async def run_worker(settings: Settings) -> None:
             host=settings.management_host,
             port=settings.management_port,
             log_config=None,
+            timeout_graceful_shutdown=settings.shutdown_timeout_seconds,
         )
     )
     request_stop = make_stop_handler(stop_event, server)
     register_signal_handlers(loop, request_stop)
 
-    runtime_task = asyncio.create_task(runtime.run(stop_event))
-    server_task = asyncio.create_task(server.serve())
-    done, _ = await asyncio.wait(
-        {runtime_task, server_task}, return_when=asyncio.FIRST_COMPLETED
+    failures: list[BaseException] = []
+    runtime_task = asyncio.create_task(
+        _observe_failure(runtime.run(stop_event), failures),
+        name="material-worker-runtime",
     )
+    server_task = asyncio.create_task(
+        _observe_failure(server.serve(), failures),
+        name="worker-management-server",
+    )
+    service_tasks = {runtime_task, server_task}
+    shutdown_requested_task = asyncio.create_task(
+        stop_event.wait(),
+        name="worker-shutdown-request",
+    )
+    wait_failure: BaseException | None = None
+    try:
+        await asyncio.wait(
+            service_tasks | {shutdown_requested_task},
+            return_when=asyncio.FIRST_COMPLETED,
+        )
+    except BaseException as exc:
+        wait_failure = exc
+    finally:
+        stop_event.set()
+        server.should_exit = True
+        shutdown_requested_task.cancel()
+        await asyncio.gather(shutdown_requested_task, return_exceptions=True)
+        await _stop_service_tasks(
+            service_tasks,
+            timeout_seconds=settings.shutdown_timeout_seconds,
+        )
 
-    stop_event.set()
-    server.should_exit = True
-    await runtime_task
-    await server_task
-
-    for task in done:
-        task.result()
+    if failures:
+        raise failures[0]
+    if wait_failure is not None:
+        raise wait_failure
 
 
 def run() -> None:

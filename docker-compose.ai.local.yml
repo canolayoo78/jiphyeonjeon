@@ -1,0 +1,159 @@
+# Local-only AI containers. Use together with the root infrastructure compose:
+# docker compose --env-file ai/.env -f docker-compose.yml \
+#   -f docker-compose.ai.local.yml --profile rag up -d --build ai-api
+#
+# Compose reads ignored ai/.env for interpolation and passes only the explicitly listed values.
+# This file must never contain secrets.
+services:
+  bge-runtime:
+    profiles: ["rag"]
+    image: liveclass-bge-runtime:local-cuda
+    build:
+      context: ./ai/bge-runtime
+      target: cuda-runtime
+    environment:
+      # Optional local override. The known fallback is confined to the private Compose network.
+      BGE_RUNTIME_INTERNAL_TOKEN: ${BGE_RUNTIME_INTERNAL_TOKEN:-local-only-bge-runtime-secret-change-me}
+      BGE_RUNTIME_MODEL: ${BGE_RUNTIME_MODEL:-BAAI/bge-m3}
+      BGE_RUNTIME_REVISION: ${BGE_RUNTIME_REVISION:-5617a9f}
+      BGE_RUNTIME_DEVICE: cuda
+      BGE_RUNTIME_BATCH_SIZE: ${BGE_RUNTIME_BATCH_SIZE:-4}
+      HF_HOME: /var/cache/liveclass/huggingface
+    gpus: all
+    volumes:
+      - ai-model-cache:/var/cache/liveclass/huggingface
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:size=256m
+    cap_drop: ["ALL"]
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 30s
+
+  ai-api:
+    profiles: ["rag"]
+    image: liveclass-ai-api:local
+    build:
+      context: ./ai/ai-api
+      target: runtime
+    environment:
+      AI_API_ENVIRONMENT: local
+      AI_API_HOST: 0.0.0.0
+      AI_API_PORT: "8010"
+      AI_API_INSTANCE_ID: ai-api-local-1
+      AI_API_REPLICA_COUNT: "1"
+      AI_API_REDIS_URL: redis://redis:6379/0
+      AI_API_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-liveclass}:${POSTGRES_PASSWORD:-liveclass}@postgres:5432/${POSTGRES_DB:-liveclass}
+      AI_API_EMBEDDING_BASE_URL: http://bge-runtime:8020
+      AI_API_EMBEDDING_TOKEN: ${BGE_RUNTIME_INTERNAL_TOKEN:-local-only-bge-runtime-secret-change-me}
+      AI_API_EMBEDDING_MODEL: ${BGE_RUNTIME_MODEL:-BAAI/bge-m3}
+      AI_API_EMBEDDING_REVISION: ${BGE_RUNTIME_REVISION:-5617a9f}
+      AI_API_INTERNAL_TOKEN: ${AI_API_INTERNAL_TOKEN:?AI_API_INTERNAL_TOKEN is required}
+      AI_API_GMS_API_KEY: ${AI_API_GMS_API_KEY:?AI_API_GMS_API_KEY is required}
+      AI_API_GMS_MODEL: ${AI_API_GMS_MODEL:-gpt-4.1}
+      AI_API_GMS_MAX_OUTPUT_TOKENS: ${AI_API_GMS_MAX_OUTPUT_TOKENS:-1024}
+      AI_API_GMS_TIMEOUT_SECONDS: ${AI_API_GMS_TIMEOUT_SECONDS:-55}
+    ports:
+      - "127.0.0.1:8010:8010"
+    depends_on:
+      redis:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      bge-runtime:
+        condition: service_healthy
+      ai-worker-migrate:
+        condition: service_completed_successfully
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m
+    cap_drop: ["ALL"]
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 20s
+
+  ai-worker-migrate:
+    profiles: ["rag", "ingest"]
+    image: liveclass-ai-worker:local-migration
+    build:
+      context: ./ai/ai-worker
+      target: migration-runtime
+    environment:
+      AI_WORKER_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-liveclass}:${POSTGRES_PASSWORD:-liveclass}@postgres:5432/${POSTGRES_DB:-liveclass}
+    command: ["python", "-m", "alembic", "-c", "alembic.ini", "upgrade", "head"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m
+    cap_drop: ["ALL"]
+    security_opt:
+      - no-new-privileges:true
+    restart: "no"
+
+  ai-worker:
+    profiles: ["ingest"]
+    image: liveclass-ai-worker:local-cuda
+    build:
+      context: ./ai/ai-worker
+      target: cuda-runtime
+    environment:
+      AI_WORKER_ENVIRONMENT: local
+      AI_WORKER_INSTANCE_ID: ai-worker-local-1
+      AI_WORKER_MANAGEMENT_HOST: 0.0.0.0
+      AI_WORKER_MANAGEMENT_PORT: "8011"
+      AI_WORKER_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-liveclass}:${POSTGRES_PASSWORD:-liveclass}@postgres:5432/${POSTGRES_DB:-liveclass}
+      AI_WORKER_RABBITMQ_URL: amqp://${RABBITMQ_USER:-liveclass}:${RABBITMQ_PASSWORD:-liveclass}@rabbitmq:5672/
+      AI_WORKER_MINIO_ENDPOINT: minio:9000
+      AI_WORKER_MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-liveclass}
+      AI_WORKER_MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-liveclass-minio}
+      AI_WORKER_MINIO_SECURE: "false"
+      AI_WORKER_STATUS_CALLBACK_URL: http://host.docker.internal:8080/internal/v1/ai/jobs/status
+      # Java callback endpoint is not part of this AI-local checkpoint. Use a known local-only
+      # fallback so the worker can boot; set the same real secret when the Java team connects it.
+      AI_CALLBACK_SECRET: ${AI_CALLBACK_SECRET:-local-only-ai-callback-secret-change-me}
+      AI_WORKER_CALLBACK_TIMEOUT_SECONDS: ${AI_WORKER_CALLBACK_TIMEOUT_SECONDS:-3}
+      AI_WORKER_RETRY_LIMIT: ${AI_WORKER_RETRY_LIMIT:-3}
+      AI_WORKER_RETRY_DELAY_MS: ${AI_WORKER_RETRY_DELAY_MS:-5000}
+      AI_WORKER_SOURCE_MAX_BYTES: ${AI_WORKER_SOURCE_MAX_BYTES:-52428800}
+      AI_WORKER_PPTX_MAX_UNCOMPRESSED_BYTES: ${AI_WORKER_PPTX_MAX_UNCOMPRESSED_BYTES:-209715200}
+      AI_WORKER_PPTX_MAX_ENTRIES: ${AI_WORKER_PPTX_MAX_ENTRIES:-10000}
+      AI_WORKER_CHUNK_MAX_CHARS: ${AI_WORKER_CHUNK_MAX_CHARS:-1200}
+      # Keep ingestion and query vectors in the same model/revision space.
+      AI_WORKER_EMBEDDING_MODEL: ${BGE_RUNTIME_MODEL:-BAAI/bge-m3}
+      AI_WORKER_EMBEDDING_REVISION: ${BGE_RUNTIME_REVISION:-5617a9f}
+      AI_WORKER_EMBEDDING_DEVICE: cuda
+      AI_WORKER_EMBEDDING_BATCH_SIZE: ${AI_WORKER_EMBEDDING_BATCH_SIZE:-4}
+      AI_WORKER_SHUTDOWN_TIMEOUT_SECONDS: ${AI_WORKER_SHUTDOWN_TIMEOUT_SECONDS:-30}
+    extra_hosts:
+      - "host.docker.internal=host-gateway"
+    ports:
+      - "127.0.0.1:8011:8011"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+      ai-worker-migrate:
+        condition: service_completed_successfully
+    gpus: all
+    volumes:
+      - ai-model-cache:/var/cache/liveclass/huggingface
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:size=256m
+    cap_drop: ["ALL"]
+    security_opt:
+      - no-new-privileges:true
+    # Application drain deadline is 30s; Docker gets extra time before its hard SIGKILL.
+    stop_grace_period: 40s
+
+volumes:
+  ai-model-cache:

@@ -13,7 +13,7 @@ from app.config import Settings, load_settings
 from app.logging_config import configure_logging
 from app.rag import RagAnswerService
 from app.runtime import CaptionRuntime, RuntimeState
-from app.wiring import CaptionServices, build_caption_services
+from app.wiring import CaptionServices, RagServices, build_caption_services, build_rag_services
 
 logger = logging.getLogger(__name__)
 
@@ -23,6 +23,7 @@ def create_app(
     runtime: RuntimeState | None = None,
     caption_services: CaptionServices | None = None,
     rag_service: RagAnswerService | None = None,
+    rag_services: RagServices | None = None,
 ) -> FastAPI:
     resolved_settings = settings or load_settings()
     resolved_runtime = runtime or RuntimeState()
@@ -48,6 +49,8 @@ def create_app(
             resolved_runtime.ready = False
             if caption_runtime is not None:
                 await caption_runtime.stop()
+            if rag_services is not None:
+                await rag_services.close()
             logger.info("ai-api stopped", extra={"event": "service.stopped"})
 
     app = FastAPI(title="LiveClass AI API", lifespan=lifespan)
@@ -105,8 +108,15 @@ def create_app(
 def run() -> None:
     settings = load_settings()
     configure_logging("ai-api", settings.log_level)
+    caption_services = build_caption_services(settings)
+    rag_services = build_rag_services(settings, caption_services.store)
     uvicorn.run(
-        create_app(settings, caption_services=build_caption_services(settings)),
+        create_app(
+            settings,
+            caption_services=caption_services,
+            rag_service=rag_services.service,
+            rag_services=rag_services,
+        ),
         host=settings.host,
         port=settings.port,
     )

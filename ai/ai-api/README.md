@@ -3,6 +3,60 @@
 EC2에서 실행하는 Spring 전용 FastAPI 서비스다. E1의 프로세스 생존성·설정 경계, E5의
 라이브 자막 rolling context와 E6의 RAG/SSE 계약 코어를 제공한다.
 
+## 디렉터리 구조
+
+```text
+ai-api/
+├─ app/
+│  ├─ main.py          FastAPI 생성, endpoint 등록, lifespan과 자원 종료
+│  ├─ config.py        `AI_API_*` 환경변수 파싱과 제약 검증
+│  ├─ wiring.py        Redis, PostgreSQL, BGE, GMS 구현체 조립
+│  ├─ runtime.py       Redis caption consumer 시작·중지 관리
+│  ├─ logging_config.py 구조화 logging 설정
+│  ├─ api/
+│  │  └─ rag.py        내부 Bearer 인증과 RAG SSE HTTP adapter
+│  ├─ rag/
+│  │  ├─ models.py     RAG 요청, 근거, SSE event 모델
+│  │  ├─ ports.py      근거 검색과 답변 모델 port
+│  │  ├─ retrieval.py  PPTX 검색 결과와 자막 문맥 결합
+│  │  ├─ registry.py   단일 process requestId 중복·수용량 관리
+│  │  ├─ service.py    검색, scope 검증, 답변 stream orchestration
+│  │  └─ sse.py        내부 event를 SSE frame으로 직렬화
+│  ├─ retrieval/
+│  │  ├─ models.py     자료 검색 결과 모델
+│  │  └─ service.py    질문 embedding과 active 자료 검색 조합
+│  ├─ captions/
+│  │  ├─ models.py     Redis 자막 event 파싱 모델
+│  │  └─ store.py      session별 bounded rolling context
+│  └─ adapters/
+│     ├─ redis_caption_consumer.py       Redis Stream consumer group
+│     ├─ remote_bge_m3_embedding.py      BGE runtime HTTP client
+│     ├─ pgvector_material_retrieval.py  PostgreSQL hybrid 검색
+│     └─ gms_openai_answer.py            GMS streaming 답변 client
+├─ tests/               단위·계약·PostgreSQL/Redis opt-in 통합 테스트
+├─ Dockerfile           CPU runtime image
+├─ pyproject.toml
+├─ uv.lock
+└─ README.md
+```
+
+의존 방향은 HTTP adapter와 외부 adapter가 `rag` 및 `retrieval`의 port를 구현하는 형태다.
+`rag/service.py`는 FastAPI, Redis, PostgreSQL, GMS SDK를 직접 알지 않는다. 외부 client 생성과
+종료는 `wiring.py`와 FastAPI lifespan에서 관리한다.
+
+## 통신과 데이터 소유권
+
+| 대상 | 방식 | 방향 | 목적 |
+|---|---|---|---|
+| Spring | 내부 HTTP + SSE | Spring → ai-api | 인증·권한 검증이 끝난 RAG 질문 처리 |
+| Redis | Redis Stream consumer group | Redis → ai-api | realtime-agent가 발행한 자막 문맥 수집 |
+| bge-runtime | Bearer 인증 HTTP | ai-api → GPU runtime | 질문을 자료와 동일한 BGE-M3 vector로 변환 |
+| PostgreSQL | async SQL, `SET LOCAL ROLE ai_app` | ai-api → DB | 요청 lesson의 `ACTIVE` 자료 chunk 읽기 |
+| GMS | OpenAI-compatible HTTPS stream | ai-api → GMS | 선택된 근거만 사용한 답변 생성 |
+
+`ai-api`는 자료 index를 쓰지 않는다. 자막 context와 request registry는 현재 process memory에만
+있으며 process 재시작 시 복원되지 않는다. 이 때문에 현재 replica 수는 1로 제한한다.
+
 ```bash
 cd ai/ai-api
 uv sync --frozen
@@ -29,6 +83,9 @@ stream은 내부에서 소비하고 외부에는 아래 LiveClass SSE 계약으�
 - 기본 주소: `127.0.0.1:8010`
 
 운영에서는 내부 토큰과 설정을 secret/environment로 주입하고 브라우저에 직접 노출하지 않는다.
+현재 `/readyz`는 process와 application lifespan만 나타내며 PostgreSQL, Redis, BGE runtime, GMS의
+종합 준비 상태를 보장하지 않는다. 운영 배포 전 dependency별 startup 검증과 degraded metric 기준을
+확정해야 한다.
 
 ## 근거 기반 Q&A SSE (E6)
 
@@ -51,12 +108,12 @@ stream은 내부에서 소비하고 외부에는 아래 LiveClass SSE 계약으�
   `audioEndMs`, `endMs`는 마지막 delta의 `audioEndMs`다. 정확한 발화 시작점이 필요하면 E5
   caption 계약에 시작 시각을 추가해야 한다.
 
-GMS OpenAI-compatible LLM streaming adapter와 `ai/.env` 설정 경로는 구현되어 있다. 다만 현재
-production `run()`은 RAG service를 조립하지 않으므로 endpoint가 명시적으로 `503`을 반환한다.
-사용자가 보류한 ADR-0025의 원격 BGE-M3 질문 임베딩 adapter와 공유 `requestId` registry를 구현해
-전체 서비스를 조립하기 전까지는 E6 운영 연결 완료로 보지 않는다. deterministic model/retrieval
-fake는 계약과 실패·취소 테스트에서만 사용하며, 기본 `InMemoryRequestRegistry`도 active/recent
-요청만 막는 테스트·로컬용 bounded guard다.
+GMS OpenAI-compatible LLM streaming adapter, 인증된 BGE-M3 HTTP adapter와 PostgreSQL retrieval은
+production `run()`에서 조립된다. 로컬 Compose의 빈 DB smoke는 `200 text/event-stream` 뒤
+`answer.insufficient` terminal event를 기대한다. BGE runtime·DB·설정이 없거나 수용량을 초과한
+`503`은 성공 기준이 아니다. EC2 배포 검증, Spring proxy E2E와 process 간 공유 `requestId`
+registry가 남아 있어 E6 운영 연결 완료로 보지는 않는다. 기본 `InMemoryRequestRegistry`는
+active/recent 요청만 막는 단일 replica용 bounded guard다.
 
 ## 라이브 자막 context (E5)
 

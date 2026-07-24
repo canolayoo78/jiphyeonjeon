@@ -15,6 +15,15 @@ def test_rejects_invalid_port() -> None:
         Settings(internal_token="x" * 32, port=0)
 
 
+def test_accepts_only_one_replica_from_container_environment(monkeypatch) -> None:
+    monkeypatch.setenv("AI_API_REPLICA_COUNT", "1")
+    assert Settings(internal_token="x" * 32, _env_file=None).replica_count == 1
+
+    monkeypatch.setenv("AI_API_REPLICA_COUNT", "2")
+    with pytest.raises(ValidationError):
+        Settings(internal_token="x" * 32, _env_file=None)
+
+
 def test_rejects_invalid_caption_redis_settings() -> None:
     with pytest.raises(ValidationError):
         Settings(internal_token="x" * 32, redis_url="http://localhost:6379")

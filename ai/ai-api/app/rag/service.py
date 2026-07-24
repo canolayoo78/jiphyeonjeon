@@ -36,6 +36,9 @@ _FAILURE_CATALOG = {
     "MODEL_UNAVAILABLE": ("모델 서비스에 일시적으로 연결할 수 없습니다.", True),
     "MODEL_AUTH_FAILED": ("모델 서비스 인증 설정을 확인해 주세요.", False),
     "MODEL_CONFIGURATION_ERROR": ("모델 서비스 설정을 확인해 주세요.", False),
+    "EMBEDDING_TIMEOUT": ("강의 근거 변환 시간이 초과되었습니다.", True),
+    "EMBEDDING_UNAVAILABLE": ("강의 근거 검색 서비스에 연결할 수 없습니다.", True),
+    "EMBEDDING_CONFIGURATION_ERROR": ("강의 근거 검색 설정을 확인해 주세요.", False),
 }
 
 

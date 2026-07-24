@@ -3,6 +3,61 @@
 LiveKit Agents named room job에서 강사 microphone만 선택 구독하고, 교체 가능한 streaming
 STT engine 결과를 `ai:captions:live` 계약으로 발행한다.
 
+## 디렉터리 구조
+
+```text
+realtime-agent/
+├─ app/
+│  ├─ main.py          LiveKit AgentServer 등록과 adapter 조립
+│  ├─ config.py        LiveKit, Redis, STT, callback 환경변수 검증
+│  ├─ jobs/
+│  │  ├─ entrypoint.py room job orchestration과 자원 정리
+│  │  ├─ metadata.py   Spring dispatch metadata 파싱
+│  │  └─ lifecycle.py  상태와 공개 오류 분류
+│  ├─ livekit/
+│  │  ├─ audio_source.py 강사 microphone 선택·구독·audio chunk 공급
+│  │  ├─ subscription.py publication 선택 규칙
+│  │  └─ manual_dispatch.py 로컬 기존 room dispatch 보조
+│  ├─ audio/
+│  │  ├─ normalizer.py 16 kHz mono PCM 변환
+│  │  └─ segmentation.py client-side VAD 구간 생성
+│  ├─ stt/
+│  │  ├─ engine.py     provider-neutral streaming STT port
+│  │  ├─ registry.py   설정 이름으로 provider 생성
+│  │  └─ providers/    stub, OpenAI Realtime, Nemotron 구현
+│  ├─ captions/
+│  │  ├─ models.py     caption delta/completed 모델
+│  │  └─ pipeline.py   STT event를 caption event로 변환
+│  └─ adapters/
+│     ├─ redis_caption_publisher.py Redis Stream publisher
+│     ├─ redis_session_lease.py     session 중복 job 방지
+│     └─ spring_status_callback.py  서명된 lifecycle callback
+├─ scripts/            room 조회, 수동 dispatch, 자막 monitor
+├─ tests/              audio·provider·계약·room job 테스트
+├─ pyproject.toml
+├─ uv.lock
+└─ README.md
+```
+
+## 통신과 데이터 소유권
+
+| 대상 | 방식 | 방향 | 목적 |
+|---|---|---|---|
+| Spring | LiveKit explicit dispatch | Spring → agent | room, session, lesson, 강사 identity 전달 |
+| LiveKit | Agents job + WebRTC audio track | LiveKit → agent | 할당된 room 연결과 강사 microphone 수신 |
+| Redis | lease key | agent ↔ Redis | 같은 session의 중복 STT job 차단 |
+| Redis | Stream `ai:captions:live` | agent → Redis | `caption.delta`, `caption.stream.completed` 발행 |
+| Spring | 서명된 내부 HTTP callback | agent → Spring | room/STT lifecycle 및 terminal 실패 보고 |
+| STT provider | local CUDA 또는 provider API | agent ↔ provider | audio를 streaming text event로 변환 |
+
+agent는 PostgreSQL과 MinIO를 사용하지 않는다. 영속 상태를 소유하지 않으며 Redis에는 lease와 append-only
+caption event만 기록한다. room 생성, dispatch 권한, session 상태의 정본은 Spring이 소유한다.
+
+Spring lifecycle callback은 `X-LiveClass-Timestamp`와
+`X-LiveClass-Signature: v1=<HMAC-SHA256>`로 서명하며 `Idempotency-Key`와
+`X-Correlation-Id`를 포함한다. Spring은 callback의 timestamp, signature와 event id 멱등성을
+검증해야 한다.
+
 운영 H200 서버로 가져갈 파일, 환경변수와 기동 절차는
 [GPU realtime-agent 배포 범위](../../docs/ai/GPU-REALTIME-AGENT-DEPLOYMENT.md)를 따른다.
 

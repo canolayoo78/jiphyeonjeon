@@ -133,6 +133,35 @@ Authorization: Bearer <internalServiceToken>
 | `question` | 사용자가 입력한 질문 원문 |
 | `contextTimeMs` | 질문 당시 플레이어 위치. "방금" 문맥 검색 기준 |
 
+#### Java 팀 인계 메모
+
+현재 AI 작업 범위에서는 `backend/`를 수정하지 않는다. Java 팀은 아래 자료를 입력으로 삼아
+자체 HTTP client와 Spring→FE proxy를 구현한다. 공유 계약의 정본은
+[CONTRACT.md §3-6](../CONTRACT.md#3-6-spring--ai-api-근거-기반-qa-http--sse)이며, 세부 검증에는
+[요청 JSON Schema](../../ai/contracts/schemas/rag-answer-request.schema.json),
+[응답 이벤트 JSON Schema](../../ai/contracts/schemas/rag-answer-event.schema.json),
+[공유 fixture](../../ai/contracts/fixtures/)를 사용한다.
+
+- 이 Q&A 경로는 Redis Stream이 아니라 **Spring→ai-api 직접 HTTP + SSE**다.
+- Java는 사설망의 `ai-api` base URL에 고정 경로
+  `POST /internal/v1/rag/answers:stream`을 붙여 호출한다. 경로를 브라우저에 직접 노출하지 않는다.
+- 현재 인증은 단명 JWT가 아니라 공유된 **고정 S2S bearer token**이다. Python의
+  `AI_API_INTERNAL_TOKEN`과 같은 값을 Java 배포 설정에도 secret으로 주입하고, 저장소·로그·응답에는
+  남기지 않는다.
+- `requestId`와 `sessionId`는 1~128자 문자열이고 `lessonId`만 UUID 문자열이다. 요청에는 schema의
+  다섯 필드만 보내며 ROI나 임의 필드를 추가하지 않는다.
+- SSE header가 열리기 전에는 잘못된 요청 `400`, S2S 인증 실패 `401`, SSE `Accept` 누락 `406`,
+  중복 `requestId` `409`, service 미조립·수용량 초과 `503`이 올 수 있다. Java의 사용자 API 상태 매핑은
+  Java 팀이 정하되 upstream 오류 body나 credential을 그대로 노출하지 않는다.
+- `200`이면 `Content-Type: text/event-stream`을 확인하고 §4-1 이벤트를 buffering·재직렬화하지 않고
+  요청자에게 즉시 전달한다. FE 연결이 끊기면 upstream body도 닫아 Python의 retrieval·LLM 취소가
+  전파되게 한다.
+
+현재 endpoint·bearer 인증·request 검증과 BGE 질문 임베딩·PostgreSQL retrieval·GMS adapter 조립은
+열려 있다. Java의 연결 확인 기준은 유효 요청의 `200 text/event-stream`과 정확히 하나의 terminal
+event다. 로컬 빈 DB에서는 `answer.insufficient`가 정상이며, `503`은 runtime 설정/연결 실패 또는
+수용량 초과로 취급한다. EC2 배포와 Spring proxy 자체 구현·공동 E2E는 Java 팀과 별도로 남아 있다.
+
 #### 후속 ROI 입력 후보
 
 MVP에서는 아래 값을 보내지 않는다. ROI 기능을 다시 채택할 때 별도 크기·MIME·보존 계약과 함께 검토할 후보 형식이다.

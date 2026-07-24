@@ -133,9 +133,9 @@ Spring: 인증·수강 권한·lesson/session 범위 검증
 | PostgreSQL `ai` 스키마 | E3 완료 | Alembic migration, BGE-M3 vector(1024), shadow version 전환·권한 통합 테스트 |
 | PPTX ingestion | E4 완료 | 실제 RabbitMQ·MinIO·PostgreSQL + 계약 호환 test embedder로 등록·삭제·retry/DLQ 검증 |
 | BGE-M3 로컬 CUDA smoke | 완료 | RTX 4050에서 실제 모델 17 chunks·1024d unit norm·peak 2185.1 MiB 검증 |
-| BGE-M3 원격 GPU runtime 연동 | 미구현 | ADR-0025의 remote adapter·내부 inference 계약 구현 필요 |
+| BGE-M3 원격 GPU runtime 연동 | 로컬 구현 | 인증 HTTP runtime·ai-api adapter 구현. EC2/GPU 서버 배포 증거 필요 |
 | 최근 자막 context consumer | E5 완료 | 독립 consumer group, session 격리·bounded context, 실제 Redis 재시작 복구 검증 |
-| RAG Q&A SSE | E6 Python 코어 + GMS adapter 구현 | SSE·검색 조합·GMS adapter 단위 경계·timeout·취소·scope 누출 테스트 완료. 실제 GMS smoke·원격 질문 임베딩·공유 registry·Spring E2E 필요 |
+| RAG Q&A SSE | E6 로컬 조립 | SSE·검색·GMS·BGE adapter 조립과 단위 경계 완료. 실제 GMS smoke·공유 registry·Spring E2E 필요 |
 | 용어 기능 | 보류 | CP3 indexing/Q&A 안정화 후 범위 재결정 |
 | 정제 자막 | 보류 | 실시간 자막과 분리해 2주차 이후 재검토 |
 
@@ -210,7 +210,8 @@ DLQ, missing object의 5초 지연 3회 retry와 DLQ를 실제 컨테이너로 �
 
 실제 BGE-M3는 별도 CUDA smoke에서 RTX 4050, `torch 2.13.0+cu130`으로 같은 PPTX의 17 chunks를
 임베딩해 1024차원 unit norm과 peak allocated 2185.1 MiB를 확인했다. 이 smoke는 DB·MinIO lifecycle
-E2E나 운영 GPU의 STT 동시 수용량 증거가 아니다. 운영 EC2→GPU remote adapter는 아직 미구현이다.
+E2E나 운영 GPU의 STT 동시 수용량 증거가 아니다. 인증 HTTP runtime과 ai-api adapter는 이후 로컬
+경로에 구현했지만 운영 EC2→GPU 배포 검증은 아직 없다.
 
 ### E5. 실시간 자막 rolling context
 
@@ -241,21 +242,32 @@ E2E나 운영 GPU의 STT 동시 수용량 증거가 아니다. 운영 EC2→GPU 
 - [x] 근거 부족, DB/LLM timeout, 잘못된 scope, client disconnect를 검증한다.
 - [x] cross-lesson/session data leakage 테스트를 필수로 둔다.
 - [x] GMS OpenAI-compatible 실제 LLM streaming adapter와 `ai/.env` secret 경계를 구현한다.
-- [ ] 원격 BGE-M3 질문 임베딩과 공유 `requestId` registry를 조립하고 LLM client 종료를 lifespan에
-  등록해 production `run()`을 연다.
+- [x] 인증 BGE-M3 질문 임베딩을 조립하고 embedding/LLM client 종료를 lifespan에 등록해 `run()`을 연다.
+- [ ] process 간 공유 `requestId` registry와 Spring proxy E2E를 검증한다.
 
-완료 증거: Spring proxy와 공유 fixture를 사용한 end-to-end SSE 로그.
+공동 통합 완료 증거: Java 팀이 구현한 Spring proxy와 공유 fixture를 사용한 end-to-end SSE 로그.
+
+Java 인계 경계: 현재 AI 작업은 `CONTRACT.md §3-6`, JSON Schema·fixture, ai-api 내부 endpoint만
+제공하고 `backend/` 구현은 수정하지 않는다. Java 팀은 이 계약으로 HTTP + SSE client/proxy를 자체
+구현한다. 호출 헤더·선행 HTTP 상태와 SSE terminal event는 `docs/ai/AI-BACKEND-INTEGRATION.md §3-3`에
+정리했다.
 
 2026-07-24 Python 코어는 UUID request/citation, S2S bearer, active-version pgvector 검색, E5 자막
 문맥 조합, deterministic SSE와 timeout·취소·누출 방어 테스트까지 구현했다. GMS LLM adapter는
 `AsyncOpenAI` 비동기 stream, 고정 gateway, provider 오류 정규화와 취소 시 close까지 구현했다.
-사용자가 원격 BGE-M3 연결을 후속으로 보류했고 공유 request registry도 미구현이므로 production
-endpoint는 service 미조립 시 `503`을 유지한다. E6의 최종 완료 증거는 이 두 경계와 Spring proxy가
-연결된 뒤 기록한다.
+인증 BGE runtime·질문 adapter와 PostgreSQL retrieval을 로컬 `run()`에 조립했으며 빈 DB smoke의
+정상 terminal event는 `answer.insufficient`다. 공유 request registry와 EC2/GPU 배포, Spring proxy
+연결 증거는 아직 없으므로 E6의 공동 통합 완료는 선언하지 않는다.
 
 ### E7. EC2 배포와 운영 통합
 
 권장 커밋: `chore: EC2 AI 서비스 배포 구성`
+
+> 2026-07-24 범위 조정: EC2 image를 억지로 운영 완료 처리하지 않고,
+> [canola ADR-0028](../../docs/decisions/canola/0028-prioritize-local-ai-container-images.md)에 따라
+> `ai-api`, 인증 `bge-runtime`, CUDA extra를 포함한 `ai-worker:local-cuda` image의 로컬 재현을 먼저
+> 검증한다. 6GB GPU에서는 `rag`와 `ingest` profile을 상호배타적으로 실행하며, 이 checkpoint는 아래
+> EC2 운영 완료 체크를 닫지 않는다.
 
 - [ ] `ai-api`와 `ai-worker` Docker image를 독립적으로 만든다.
 - [ ] RabbitMQ, PostgreSQL/pgvector, MinIO/S3, 앱 Redis 연결을 배포 설정에 주입한다.

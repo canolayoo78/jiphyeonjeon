@@ -12,6 +12,7 @@ class Settings(BaseSettings):
     instance_id: str = Field(min_length=1, max_length=128)
     management_host: str = "127.0.0.1"
     management_port: int = Field(default=8011, ge=1, le=65535)
+    shutdown_timeout_seconds: float = Field(default=30.0, gt=0, le=300)
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
     database_url: str = Field(min_length=1)
     rabbitmq_url: str = Field(min_length=1)

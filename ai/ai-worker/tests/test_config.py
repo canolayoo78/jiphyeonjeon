@@ -29,9 +29,13 @@ def test_rejects_empty_worker_instance_id() -> None:
         Settings(**{**REQUIRED, "instance_id": ""})
 
 
-def test_rejects_invalid_management_port() -> None:
+def test_rejects_invalid_management_settings() -> None:
     with pytest.raises(ValidationError):
         Settings(**REQUIRED, management_port=0)
+    with pytest.raises(ValidationError):
+        Settings(**REQUIRED, shutdown_timeout_seconds=0)
+    with pytest.raises(ValidationError):
+        Settings(**REQUIRED, shutdown_timeout_seconds=301)
 
 
 def test_bge_m3_storage_dimension_is_fixed() -> None:
@@ -41,6 +45,7 @@ def test_bge_m3_storage_dimension_is_fixed() -> None:
     assert settings.embedding_dimensions == 1024
     assert settings.embedding_device == "cuda"
     assert settings.embedding_batch_size == 4
+    assert settings.shutdown_timeout_seconds == 30.0
 
 
 def test_rejects_non_bge_m3_storage_dimension() -> None:

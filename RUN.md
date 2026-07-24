@@ -43,6 +43,56 @@ npm run install:all             # 루트(concurrently) + frontend
 3. 프론트+백엔드 동시는 **`Full Stack (BE + FE)`** 컴파운드 실행(`.vscode/launch.json`).
 > VSCode(Remote-WSL)가 `backend/`를 Gradle 프로젝트 `liveclass`로 자동 import. Java 런타임 **JDK 21**.
 
+### 방법 C. 로컬 AI Docker (선택)
+
+EC2 배포가 아니라 팀 로컬 재현용이다([ADR-0028](./docs/decisions/canola/0028-prioritize-local-ai-container-images.md)).
+`ai-api`는 CPU image, `bge-runtime`과 `ai-worker`는 CUDA 13.0 PyTorch image로 실행한다. 먼저
+`ai/.env.example`을 ignored `ai/.env`로 복사하고 필수 secret을 채운다. secret은 image에 복사되지
+않고 container 실행 시에만 선택적으로 주입된다.
+
+RTX 4050 6GB에서는 BGE-M3를 두 process에 동시에 적재하지 않는다. 질문 경로는 `rag`
+(`ai-api + bge-runtime`), 자료 색인은 `ingest`(`ai-worker`) profile로 나눴으며 **한 번에 하나만
+기동한다**. worker가 같은 runtime을 공유하게 바꾸는 후속 작업 전까지의 로컬 안전 경계다.
+
+```bash
+# 문법과 필수 env 확인. resolved secret을 출력하지 않도록 --quiet를 사용한다.
+docker compose --env-file ai/.env \
+  -f docker-compose.yml -f docker-compose.ai.local.yml \
+  --profile rag --profile ingest config --quiet
+
+# 질문 경로: migration 후 BGE와 API를 기동한다.
+docker compose --env-file ai/.env \
+  -f docker-compose.yml -f docker-compose.ai.local.yml \
+  --profile rag up -d --build postgres redis bge-runtime ai-api
+
+curl -fsS http://127.0.0.1:8010/healthz
+curl -fsS http://127.0.0.1:8010/readyz
+```
+
+두 CUDA service에는 Docker Compose 2.30+와 Docker의 NVIDIA GPU 전달 설정이 필요하다. 최초 build와
+기동은 CUDA dependency 및 BGE-M3 다운로드 때문에 오래 걸릴 수 있고, Hugging Face model cache는
+`ai-model-cache` volume에 보존된다. 빈 DB에서 유효한 S2S 질문은 `200 text/event-stream`을 열고
+`answer.insufficient`로 끝나는 것이 최소 RAG smoke 기준이다. `503`은 정상 성공 기준이 아니다.
+
+```bash
+# rag profile을 완전히 멈춘 뒤에만 ingestion worker를 기동한다.
+docker compose --env-file ai/.env \
+  -f docker-compose.yml -f docker-compose.ai.local.yml \
+  --profile rag stop ai-api bge-runtime
+
+docker compose --env-file ai/.env \
+  -f docker-compose.yml -f docker-compose.ai.local.yml \
+  --profile ingest up -d --build postgres rabbitmq minio ai-worker
+
+curl -fsS http://127.0.0.1:8011/healthz
+curl -fsS http://127.0.0.1:8011/readyz
+
+# service별 stop_grace_period를 보존하기 위해 -t를 덮어쓰지 않는다.
+docker compose --env-file ai/.env \
+  -f docker-compose.yml -f docker-compose.ai.local.yml \
+  --profile ingest stop ai-worker
+```
+
 ## 4. 포트
 | 서비스 | 포트 | 설명 |
 | ---- | ---- | ---- |
@@ -50,6 +100,8 @@ npm run install:all             # 루트(concurrently) + frontend
 | React (Vite dev) | 8083 | 프론트 dev, `/api`→8080 프록시 |
 | PostgreSQL + pgvector | 5432 | DB (`liveclass`) |
 | Redis | 6379 | 세션·캐시 |
+| ai-api (local Docker) | 8010 | Spring 전용 RAG/SSE·health |
+| ai-worker 관리 HTTP (local Docker) | 8011 | worker health/readiness |
 
 > 운영 배포는 **EC2(Spring·LiveKit/Egress·Redis)** + **GPU 서버(realtime-agent STT만)** 구조다. GPU agent는 EC2 LiveKit과 앱 Redis에 연결한다. 미디어 셋업은 [infra/livekit/README.md](./infra/livekit/README.md), 결정 근거는 [ADR-0020](./docs/decisions/canola/0020-stt-only-gpu-node.md)을 참고한다.
 

@@ -177,7 +177,7 @@ M0 판정 결과 루트 `ai/pyproject.toml`과 `ai/uv.lock`은 구형 PoC 전용
 ai/RAG/
 ```
 
-CP3의 `ai-api`와 `ai-worker`가 아직 미구현이므로 RAG PoC 삭제는 “마이그레이션 완료”가 아니라
+M7 수행 당시 CP3의 `ai-api`와 `ai-worker`가 미구현이었으므로 RAG PoC 삭제는 “마이그레이션 완료”가 아니라
 “지원하지 않는 실험 코드 제거”다. 필요한 PPTX fixture나 실험 결과가 있다면 제품 코드로 복사하지
 말고 목적·license·최소 크기를 확인해 새 tests/experiments 경로로 선별 이관한다.
 

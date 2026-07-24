@@ -27,3 +27,22 @@ def test_readiness_is_unavailable_before_startup() -> None:
 
     assert response.status_code == 503
     assert response.json()["status"] == "not_ready"
+
+
+def test_rag_resources_close_with_application_lifecycle() -> None:
+    class RagResources:
+        closed = False
+
+        async def close(self) -> None:
+            self.closed = True
+
+    resources = RagResources()
+    app = create_app(
+        Settings(internal_token="x" * 32),
+        rag_services=resources,  # type: ignore[arg-type]
+    )
+
+    with TestClient(app):
+        assert resources.closed is False
+
+    assert resources.closed is True
