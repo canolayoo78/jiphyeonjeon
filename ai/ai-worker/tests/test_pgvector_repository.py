@@ -10,7 +10,8 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import create_async_engine
 
-from app.adapters import ChunkRecord, PgvectorIndexRepository, StagedMaterial
+from app.adapters.pgvector_index import PgvectorIndexRepository
+from app.domain import ChunkRecord, StagedMaterial
 from app.config import load_settings
 
 
@@ -75,8 +76,11 @@ def migrate_database() -> None:
                 )
             )
             alembic_exists = connection.scalar(text("SELECT to_regclass('alembic_version')"))
-            assert occupied == 0 and alembic_exists is None, (
-                "integration database must not contain core, ai, or Alembic state"
+            current_revision = None
+            if alembic_exists is not None:
+                current_revision = connection.scalar(text("SELECT version_num FROM alembic_version"))
+            assert occupied == 0 and current_revision is None, (
+                "integration database must not contain core/ai schema or an active revision"
             )
             connection.execute(
                 text(
@@ -172,7 +176,10 @@ async def test_shadow_version_activation_and_material_delete() -> None:
         assert states == [(1, "RETIRED"), (2, "ACTIVE")]
         assert embedding_dimensions == 1024
 
-        assert await repository.delete_material("tenant-test", 123, 2) == 2
+        deleted = replace(
+            _material(3), job_id="job-delete-3", idempotency_key="material-123-v3-delete"
+        )
+        assert await repository.delete_job(deleted) == 2
         async with engine.connect() as connection:
             remaining = await connection.scalar(
                 text("SELECT count(*) FROM ai.material_version WHERE tenant_id = 'tenant-test'")
@@ -314,6 +321,8 @@ async def test_stage_is_idempotent_and_normalizes_bge_m3_vector() -> None:
 
         first = await repository.stage(material, [_chunk(0.2)])
         second = await repository.stage(material, [_chunk(0.2)])
+        await repository.activate(first)
+        await repository.activate(first)
         with pytest.raises(ValueError, match="reused"):
             await repository.stage(
                 replace(material, source_object_key="lessons/20/materials/changed.pptx"),
@@ -337,6 +346,40 @@ async def test_stage_is_idempotent_and_normalizes_bge_m3_vector() -> None:
         values = [float(value) for value in stored_vector.strip("[]").split(",")]
         assert sum(value**2 for value in values) ** 0.5 == pytest.approx(1.0, abs=1e-6)
         assert job_count == 1
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_delete_job_is_idempotent_and_records_terminal_status() -> None:
+    assert DATABASE_URL is not None
+    engine = create_async_engine(DATABASE_URL)
+    repository = PgvectorIndexRepository(engine)
+    indexed = _material(10)
+    deleted = replace(
+        _material(11),
+        job_id="job-delete-11",
+        idempotency_key="material-123-v11-delete",
+    )
+    try:
+        async with engine.begin() as connection:
+            await connection.execute(
+                text("DELETE FROM ai.material_version WHERE tenant_id = 'tenant-test'")
+            )
+            await connection.execute(text("DELETE FROM ai.job_run WHERE tenant_id = 'tenant-test'"))
+
+        version_id = await repository.stage(indexed, [_chunk(0.2)])
+        await repository.activate(version_id)
+
+        assert await repository.delete_job(deleted) == 1
+        assert await repository.delete_job(deleted) == 0
+
+        async with engine.connect() as connection:
+            status = await connection.scalar(
+                text("SELECT status FROM ai.job_run WHERE job_id = :job_id"),
+                {"job_id": deleted.job_id},
+            )
+        assert status == "SUCCEEDED"
     finally:
         await engine.dispose()
 
@@ -410,8 +453,11 @@ async def test_stale_delete_cannot_remove_newer_index() -> None:
         version_id = await repository.stage(_material(10), [_chunk(1.0)])
         await repository.activate(version_id)
 
+        stale_delete = replace(
+            _material(9), job_id="job-delete-9", idempotency_key="material-123-v9-delete"
+        )
         with pytest.raises(ValueError, match="older"):
-            await repository.delete_material("tenant-test", 123, 9)
+            await repository.delete_job(stale_delete)
 
         async with engine.connect() as connection:
             active_version = await connection.scalar(
@@ -421,5 +467,32 @@ async def test_stale_delete_cannot_remove_newer_index() -> None:
                 )
             )
         assert active_version == 10
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_completed_delete_blocks_equal_or_older_index_but_allows_newer() -> None:
+    assert DATABASE_URL is not None
+    engine = create_async_engine(DATABASE_URL)
+    repository = PgvectorIndexRepository(engine)
+    deleted = replace(
+        _material(2), job_id="job-delete-2", idempotency_key="material-123-v2-delete"
+    )
+    try:
+        async with engine.begin() as connection:
+            await connection.execute(
+                text("DELETE FROM ai.material_version WHERE tenant_id = 'tenant-test'")
+            )
+            await connection.execute(text("DELETE FROM ai.job_run WHERE tenant_id = 'tenant-test'"))
+
+        await repository.delete_job(deleted)
+        with pytest.raises(ValueError, match="not newer"):
+            await repository.stage(_material(1), [_chunk(0.1)])
+        with pytest.raises(ValueError, match="not newer"):
+            await repository.stage(_material(2), [_chunk(0.2)])
+
+        newer = await repository.stage(_material(3), [_chunk(0.3)])
+        await repository.activate(newer)
     finally:
         await engine.dispose()

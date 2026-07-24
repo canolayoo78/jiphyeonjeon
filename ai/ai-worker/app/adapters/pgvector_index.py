@@ -2,36 +2,12 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-
-@dataclass(frozen=True, slots=True)
-class ChunkRecord:
-    chunk_index: int
-    page: int
-    text: str
-    content_hash: str
-    embedding: Sequence[float]
-
-
-@dataclass(frozen=True, slots=True)
-class StagedMaterial:
-    job_id: str
-    idempotency_key: str
-    tenant_id: str
-    course_id: int
-    lesson_id: int
-    material_id: int
-    material_version: int
-    source_bucket: str
-    source_object_key: str
-    correlation_id: str
-    chunk_strategy: str
-    model_name: str
-    model_revision: str
+from app.domain import ChunkRecord, StagedMaterial, StaleMaterialVersionError
 
 
 class PgvectorIndexRepository:
@@ -49,6 +25,21 @@ class PgvectorIndexRepository:
         async with self._engine.begin() as connection:
             await connection.execute(text("SET LOCAL ROLE ai_app"))
             await _lock_material(connection, material.tenant_id, material.material_id)
+            delete_version = await connection.scalar(
+                text(
+                    """
+                    SELECT max(material_version)
+                    FROM ai.job_run
+                    WHERE tenant_id = :tenant_id AND material_id = :material_id
+                      AND task_type = 'MATERIAL_DELETE' AND status = 'SUCCEEDED'
+                    """
+                ),
+                asdict(material),
+            )
+            if delete_version is not None and delete_version >= material.material_version:
+                raise StaleMaterialVersionError(
+                    "index operation is not newer than the completed delete version"
+                )
             job_run_id = await connection.scalar(
                 text(
                     """
@@ -207,6 +198,8 @@ class PgvectorIndexRepository:
                     {"version_id": version_id},
                 )
             ).mappings().one()
+            if target["state"] == "ACTIVE":
+                return
             if target["state"] != "BUILDING":
                 raise ValueError("only a BUILDING material version can be activated")
             active_version = await connection.scalar(
@@ -256,12 +249,66 @@ class PgvectorIndexRepository:
                 {"version_id": version_id},
             )
 
-    async def delete_material(
-        self, tenant_id: str, material_id: int, material_version: int
-    ) -> int:
+    async def delete_job(self, material: StagedMaterial) -> int:
+        """Delete a material index while recording an idempotent DELETE job."""
+        values = asdict(material)
         async with self._engine.begin() as connection:
             await connection.execute(text("SET LOCAL ROLE ai_app"))
-            await _lock_material(connection, tenant_id, material_id)
+            await _lock_material(connection, material.tenant_id, material.material_id)
+            job_run_id = await connection.scalar(
+                text(
+                    """
+                    INSERT INTO ai.job_run (
+                      job_id, idempotency_key, task_type, tenant_id, course_id, lesson_id,
+                      material_id, material_version, status, correlation_id
+                    ) VALUES (
+                      :job_id, :idempotency_key, 'MATERIAL_DELETE', :tenant_id, :course_id,
+                      :lesson_id, :material_id, :material_version, 'RUNNING', :correlation_id
+                    )
+                    ON CONFLICT DO NOTHING
+                    RETURNING id
+                    """
+                ),
+                values,
+            )
+            if job_run_id is None:
+                existing = (
+                    await connection.execute(
+                        text(
+                            """
+                            SELECT id, task_type, tenant_id, course_id, lesson_id, material_id,
+                                   material_version, correlation_id, status
+                            FROM ai.job_run
+                            WHERE job_id = :job_id AND idempotency_key = :idempotency_key
+                            """
+                        ),
+                        values,
+                    )
+                ).mappings().one_or_none()
+                expected = (
+                    "MATERIAL_DELETE",
+                    material.tenant_id,
+                    material.course_id,
+                    material.lesson_id,
+                    material.material_id,
+                    material.material_version,
+                    material.correlation_id,
+                )
+                stored = None if existing is None else (
+                    existing["task_type"],
+                    existing["tenant_id"],
+                    existing["course_id"],
+                    existing["lesson_id"],
+                    existing["material_id"],
+                    existing["material_version"],
+                    existing["correlation_id"],
+                )
+                if stored != expected:
+                    raise ValueError("job identity was reused with a different material operation")
+                if existing["status"] == "SUCCEEDED":
+                    return 0
+                job_run_id = existing["id"]
+
             newest_version = await connection.scalar(
                 text(
                     """
@@ -270,15 +317,28 @@ class PgvectorIndexRepository:
                     WHERE tenant_id = :tenant_id AND material_id = :material_id
                     """
                 ),
-                {"tenant_id": tenant_id, "material_id": material_id},
+                values,
             )
-            if newest_version is not None and newest_version > material_version:
-                raise ValueError("delete operation is older than the stored material version")
+            if newest_version is not None and newest_version > material.material_version:
+                raise StaleMaterialVersionError(
+                    "delete operation is older than the stored material version"
+                )
             result = await connection.execute(
                 text(
-                    "DELETE FROM ai.material_version WHERE tenant_id = :tenant_id AND material_id = :material_id"
+                    "DELETE FROM ai.material_version "
+                    "WHERE tenant_id = :tenant_id AND material_id = :material_id"
                 ),
-                {"tenant_id": tenant_id, "material_id": material_id},
+                values,
+            )
+            await connection.execute(
+                text(
+                    """
+                    UPDATE ai.job_run
+                    SET status = 'SUCCEEDED', ended_at = now(), updated_at = now()
+                    WHERE id = :job_run_id
+                    """
+                ),
+                {"job_run_id": job_run_id},
             )
             return result.rowcount
 

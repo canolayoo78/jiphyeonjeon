@@ -23,7 +23,7 @@ ADR-0015의 목표 구조는 세 배포 단위다.
 ai/
 ├─ realtime-agent/   # CP2 구현 중: LiveKit room-bound 실시간 STT, GPU 배포
 ├─ ai-api/           # CP3: 실행·생존성 기반 구현, RAG HTTP/SSE 미구현
-├─ ai-worker/        # CP3: 실행·생존성 기반 구현, RabbitMQ ingestion 미구현
+├─ ai-worker/        # CP3: RabbitMQ 기반 PPTX ingestion과 실제 인프라 E4 검증 완료
 ├─ contracts/        # 서비스 간 schema/fixture 위치 확정, 실제 계약은 E2 예정
 ├─ experiments/      # 목표: 제품 import 밖 실험 코드, 현재 미구현
 └─ docs/             # 담당자 작업·검증 문서

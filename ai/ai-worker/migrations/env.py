@@ -1,15 +1,16 @@
+import os
 from logging.config import fileConfig
 
 from alembic import context
 from sqlalchemy import engine_from_config, pool
 
-from app.config import load_settings
-
-
 config = context.config
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
-config.set_main_option("sqlalchemy.url", load_settings().database_url.replace("+asyncpg", "+psycopg"))
+database_url = os.environ.get("AI_WORKER_DATABASE_URL", "")
+if not database_url:
+    raise RuntimeError("AI_WORKER_DATABASE_URL is required for migrations")
+config.set_main_option("sqlalchemy.url", database_url.replace("+asyncpg", "+psycopg"))
 
 
 def run_migrations_offline() -> None:

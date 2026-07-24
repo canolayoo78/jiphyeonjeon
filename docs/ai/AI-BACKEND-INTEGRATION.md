@@ -31,6 +31,12 @@ Python 내부 구현은 제외하고 Java Backend와 Python AI 사이의 최소 
 
 강사 자료가 MinIO에 완전히 저장된 후 RabbitMQ로 발행한다.
 
+- exchange: `ai.material.jobs` (durable direct)
+- routing key: `material.job`
+- message: `contentType=application/json`, `deliveryMode=persistent`
+- Spring은 publisher confirm을 받은 뒤에만 outbox 발행 완료로 기록한다.
+- queue/retry/DLQ는 AI worker 운영 경계이며 Spring이 직접 발행하거나 소비하지 않는다.
+
 ```json
 {
   "contractVersion": "1",
@@ -44,7 +50,7 @@ Python 내부 구현은 제외하고 Java Backend와 Python AI 사이의 최소 
   "materialVersion": 1,
   "inputRef": {
     "bucket": "lecture-materials",
-    "objectKey": "lessons/20/materials/123.pptx"
+    "objectKey": "lessons/20/materials/123/v1.pptx"
   },
   "correlationId": "correlation-uuid"
 }
@@ -56,7 +62,7 @@ Python 내부 구현은 제외하고 Java Backend와 Python AI 사이의 최소 
 | `taskType` | 등록·재등록은 항상 `MATERIAL_INDEX` |
 | `lessonId` | 자료가 속한 강의 ID. RAG 검색 범위로 사용 |
 | `materialId` | Java가 발급한 자료 ID. 재등록·삭제 기준 |
-| `inputRef` | PPTX가 저장된 MinIO `bucket + objectKey` |
+| `inputRef` | PPTX가 저장된 MinIO `bucket + objectKey`. key는 `materialVersion`별로 불변이며 새 버전이 기존 객체를 덮어쓰면 안 됨 |
 | `materialVersion` | 같은 자료의 늦은 작업이 최신 상태를 덮지 못하게 하는 단조 증가 버전 |
 
 - AI는 `jobId` 중복을 무시한다.
@@ -80,7 +86,7 @@ Spring이 자료를 삭제 예정 상태로 전환한 뒤 RabbitMQ로 발행한�
   "materialVersion": 2,
   "inputRef": {
     "bucket": "lecture-materials",
-    "objectKey": "lessons/20/materials/123.pptx"
+    "objectKey": "lessons/20/materials/123/v1.pptx"
   },
   "correlationId": "correlation-uuid"
 }
@@ -95,7 +101,7 @@ Spring이 자료를 삭제 예정 상태로 전환한 뒤 RabbitMQ로 발행한�
 | `inputRef` | worker가 삭제할 원본의 MinIO `bucket + objectKey` |
 | `materialVersion` | 재등록·삭제 순서 역전을 막는 단조 증가 버전 |
 
-AI worker는 `inputRef`의 원본 객체와 해당 `materialId`에서 파생된 모든 문서·chunk·embedding을 삭제한다. `materialVersion`은 삭제 범위가 아니라 늦게 도착한 작업의 순서를 판정하는 값이다. 두 대상의 삭제가 끝나야 `SUCCEEDED` callback을 보내며, Spring은 그 callback을 받은 뒤 자료의 공식 삭제 상태를 확정한다. 부분 실패 재처리를 위해 두 삭제는 모두 멱등해야 한다.
+AI worker는 stale 여부를 DB에서 먼저 판정한 뒤 해당 `materialId`의 문서·chunk·embedding과 `inputRef` 원본 객체를 삭제한다. `materialVersion`은 삭제 범위가 아니라 늦게 도착한 작업의 순서를 판정하는 값이다. 두 대상의 삭제가 끝나야 `SUCCEEDED` callback을 보내며, Spring은 그 callback을 받은 뒤 자료의 공식 삭제 상태를 확정한다. 부분 실패 재처리를 위해 두 삭제는 모두 멱등해야 한다. 재등록은 새 `materialVersion`의 새 `objectKey`를 사용하므로 이전 delete가 새 원본을 삭제할 수 없다.
 
 저장된 material version보다 낮은 delete는 stale 작업으로 거부한다. `INDEX v3 → DELETE v2`는 삭제하지 않고 실패 결과를 보내며, `DELETE v2 → INDEX v3`는 재등록으로 허용한다([canola ADR-0022](../decisions/canola/0022-material-index-delete-ordering.md)).
 
@@ -480,6 +486,8 @@ Java: XACK ai:captions:refined spring-refined <entryId>
 
 MVP에서 AI는 `POST /internal/v1/ai/jobs/status` 서명 HTTP callback으로 성공·실패 terminal 상태만 Spring에 보고한다.
 
+worker 재시작 뒤 같은 RabbitMQ job이 재전달되면 같은 `eventId`로 callback이 다시 오되 `occurredAt`은 달라질 수 있다. Spring은 처리한 `eventId`의 body를 재적용·비교하지 않고 저장된 terminal 결과를 유지하며 HTTP 2xx를 반환한다.
+
 ```json
 {
   "contractVersion": "1",
@@ -588,7 +596,6 @@ DOWNLOADING → PARSING → CHUNKING → EMBEDDING → SAVING → COMPLETED
 
 ## 6. 합의할 항목
 
-- RabbitMQ exchange·queue·routing key 이름
 - Redis stream key 최종 이름
 - ROI 이미지 최대 크기와 보존 시간
 - "방금" 질문의 기본 검색 시간 범위

@@ -42,3 +42,6 @@ __pycache__/
 .pytest-*-tmp/
 .test-tmp*/
 .uv-cache*/
+
+# Local AI integration fixtures (keep fixture documentation, not private binaries)
+ai/ai-worker/tests/fixtures/pptx/*.pptx

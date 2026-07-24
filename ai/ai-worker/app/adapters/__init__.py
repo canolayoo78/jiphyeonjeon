@@ -1,3 +1,1 @@
-from app.adapters.pgvector_index import ChunkRecord, PgvectorIndexRepository, StagedMaterial
-
-__all__ = ["ChunkRecord", "PgvectorIndexRepository", "StagedMaterial"]
+"""Infrastructure adapters are imported from their concrete modules."""

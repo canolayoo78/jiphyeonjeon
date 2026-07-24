@@ -153,3 +153,4 @@ def downgrade() -> None:
     op.execute("DROP TABLE IF EXISTS ai.material_version")
     op.execute("DROP TABLE IF EXISTS ai.model_run")
     op.execute("DROP TABLE IF EXISTS ai.job_run")
+    op.execute("DROP SCHEMA IF EXISTS ai")

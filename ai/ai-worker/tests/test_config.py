@@ -6,6 +6,17 @@ from app.config import Settings, load_settings
 
 DATABASE_URL = "postgresql+asyncpg://ai:secret@localhost/liveclass"
 MODEL_REVISION = "abcdef123456"
+REQUIRED = {
+    "instance_id": "worker-1",
+    "database_url": DATABASE_URL,
+    "embedding_revision": MODEL_REVISION,
+    "rabbitmq_url": "amqp://guest:guest@localhost/",
+    "minio_endpoint": "localhost:9000",
+    "minio_access_key": "minio",
+    "minio_secret_key": "minio-secret",
+    "status_callback_url": "http://localhost:8080/internal/v1/ai/jobs/status",
+    "AI_CALLBACK_SECRET": "s" * 32,
+}
 
 
 def test_requires_worker_instance_id() -> None:
@@ -15,25 +26,16 @@ def test_requires_worker_instance_id() -> None:
 
 def test_rejects_empty_worker_instance_id() -> None:
     with pytest.raises(ValidationError):
-        Settings(instance_id="", database_url=DATABASE_URL, embedding_revision=MODEL_REVISION)
+        Settings(**{**REQUIRED, "instance_id": ""})
 
 
 def test_rejects_invalid_management_port() -> None:
     with pytest.raises(ValidationError):
-        Settings(
-            instance_id="worker-1",
-            database_url=DATABASE_URL,
-            embedding_revision=MODEL_REVISION,
-            management_port=0,
-        )
+        Settings(**REQUIRED, management_port=0)
 
 
 def test_bge_m3_storage_dimension_is_fixed() -> None:
-    settings = Settings(
-        instance_id="worker-1",
-        database_url=DATABASE_URL,
-        embedding_revision=MODEL_REVISION,
-    )
+    settings = Settings(**REQUIRED)
 
     assert settings.embedding_model == "BAAI/bge-m3"
     assert settings.embedding_dimensions == 1024
@@ -41,21 +43,12 @@ def test_bge_m3_storage_dimension_is_fixed() -> None:
 
 def test_rejects_non_bge_m3_storage_dimension() -> None:
     with pytest.raises(ValidationError):
-        Settings(
-            instance_id="worker-1",
-            database_url=DATABASE_URL,
-            embedding_revision=MODEL_REVISION,
-            embedding_dimensions=768,
-        )
+        Settings(**REQUIRED, embedding_dimensions=768)
 
 
 def test_rejects_moving_embedding_revision() -> None:
     with pytest.raises(ValidationError):
-        Settings(
-            instance_id="worker-1",
-            database_url=DATABASE_URL,
-            embedding_revision="main",
-        )
+        Settings(**{**REQUIRED, "embedding_revision": "main"})
 
 
 def test_load_settings_fails_when_required_environment_is_missing(monkeypatch) -> None:

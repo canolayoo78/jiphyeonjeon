@@ -128,10 +128,10 @@ Spring: 인증·수강 권한·lesson/session 범위 검증
 |---|---|---|
 | GPU `realtime-agent` | 다른 담당자 부분 구현 | EC2에서는 수정하지 않고 통합 fixture만 사용 |
 | `ai-api` | 기반 구현 | 독립 entrypoint와 health/readiness 완료, RAG/SSE는 E6에서 구현 |
-| `ai-worker` | 기반 구현 | 독립 lifecycle 완료, RabbitMQ ingestion은 E4에서 구현 |
+| `ai-worker` | E4 완료 | RabbitMQ consumer·PPTX pipeline과 실제 인프라 통합 검증 완료 |
 | `contracts` | 위치 확정 | 책임·경계 문서 완료, Java/Python fixture와 schema는 E2에서 구현 |
 | PostgreSQL `ai` 스키마 | E3 완료 | Alembic migration, BGE-M3 vector(1024), shadow version 전환·권한 통합 테스트 |
-| PPTX ingestion | 미구현 | 등록·중복·재색인·삭제·실패/DLQ 검증 |
+| PPTX ingestion | E4 완료 | 실제 RabbitMQ·MinIO·PostgreSQL·BGE-M3 등록·삭제·retry/DLQ 검증 완료 |
 | 최근 자막 context consumer | 미구현 | 독립 consumer group과 session 격리 테스트 |
 | RAG Q&A SSE | 미구현 | 정상·근거 부족·timeout·취소·scope 누출 테스트 |
 | 용어 기능 | 보류 | CP3 indexing/Q&A 안정화 후 범위 재결정 |
@@ -191,15 +191,19 @@ worker 관리 HTTP는 기본 `127.0.0.1:8011`이며 업무 API가 아니다. 컨
 
 권장 커밋: `feat: PPTX 자료 인덱싱 worker 구현`
 
-- [ ] RabbitMQ consumer, manual ACK, retry와 DLQ 정책을 구현한다.
-- [ ] MinIO/S3 object adapter와 크기·확장자·MIME 제한을 구현한다.
-- [ ] PPTX 텍스트·표·발표자 노트를 deterministic하게 추출한다.
-- [ ] chunk와 embedding을 생성하고 새 version에 저장한다.
-- [ ] 전체 성공 후 active version을 교체한다.
-- [ ] `jobId` 중복, 같은 material 재색인, 삭제, poison message를 검증한다.
-- [ ] Spring 결과 callback은 저장 commit 이후 호출하며 실패 상태를 구조화한다.
+- [x] RabbitMQ consumer, manual ACK, retry와 DLQ 정책을 구현한다.
+- [x] MinIO/S3 object adapter와 크기·확장자·MIME 제한을 구현한다.
+- [x] PPTX 텍스트·표·발표자 노트를 deterministic하게 추출한다.
+- [x] chunk와 embedding을 생성하고 새 version에 저장한다.
+- [x] 전체 성공 후 active version을 교체한다.
+- [x] `jobId` 중복, 같은 material 재색인, 삭제, poison message를 검증한다.
+- [x] Spring 결과 callback은 저장 commit 이후 호출하며 실패 상태를 구조화한다.
 
 완료 증거: 실제 RabbitMQ·MinIO·PostgreSQL 통합 테스트와 고정 최소 PPTX fixture.
+
+2026-07-24 E4 검증에서 사용자 제공 PPTX를 원문 출력 없이 `17 pages / 87 blocks / 17 chunks`로
+처리했고 BGE-M3 `1024`차원 unit vector 저장을 확인했다. 같은 E2E에서 INDEX·중복 INDEX·DELETE·
+중복 DELETE, poison DLQ, missing object의 5초 지연 3회 retry와 DLQ를 실제 컨테이너로 통과했다.
 
 ### E5. 실시간 자막 rolling context
 
@@ -304,5 +308,5 @@ duration_ms, retry_count, error_code
 - 대표 `jobId`·`requestId`·Redis entry 또는 SSE 종료 event
 - 완료하지 않은 항목과 다음 커밋 한 개
 
-다음 작업은 **E4: RabbitMQ ingestion과 PPTX index pipeline**이다. E3 저장 경계 위에
-consumer, MinIO asset reader, parser·chunker·BGE-M3 adapter와 callback을 연결한다.
+E4의 RabbitMQ ingestion과 PPTX index pipeline은 실제 인프라 E2E까지 완료했다. 다음 작업은
+**E5: 실시간 자막 rolling context**이며 앱 Redis를 독립 consumer group으로 소비한다.

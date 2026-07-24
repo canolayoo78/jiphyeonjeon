@@ -35,11 +35,14 @@
 PPTX MVP 잡 envelope는
 `{ contractVersion, jobId, idempotencyKey, taskType, tenantId, courseId, lessonId, materialId, materialVersion, inputRef, correlationId }`를 사용한다.
 
+- Spring은 durable direct exchange `ai.material.jobs`에 routing key `material.job`으로 발행한다.
+- 메시지는 `contentType=application/json`, `deliveryMode=persistent`로 발행하고 publisher confirm을 받은 뒤에만 outbox 발행 완료로 기록한다.
+
 - `taskType`: `MATERIAL_INDEX|MATERIAL_DELETE`. 다운로드·파싱·청킹·임베딩은 `MATERIAL_INDEX` 한 job의 worker 내부 stage이며 별도 RabbitMQ job으로 쪼개지 않는다.
-- `inputRef`: `{ bucket, objectKey }`. index와 delete 모두 필수다. delete worker가 object storage 원본과 해당 material의 AI index를 함께 제거하므로 Spring은 원본을 먼저 삭제하지 않는다.
+- `inputRef`: `{ bucket, objectKey }`. index와 delete 모두 필수다. `objectKey`는 `materialVersion`별로 불변이며 재등록할 때 기존 key를 덮어쓰지 않는다. delete worker가 object storage 원본과 해당 material의 AI index를 함께 제거하므로 Spring은 원본을 먼저 삭제하지 않는다.
 - `materialVersion`: 같은 material의 재등록·삭제 순서 역전을 거부하기 위한 단조 증가 version이다.
 - 같은 material 작업은 직렬화한다. 저장된 version보다 낮은 `MATERIAL_DELETE`는 stale 작업으로 거부하고, stale이 아닌 delete만 해당 material의 모든 AI index와 `inputRef` 원본을 삭제한다. 더 높은 version의 후속 index는 재등록으로 허용한다([canola ADR-0022](decisions/canola/0022-material-index-delete-ordering.md)).
-- Spring은 outbox로 발행 신뢰성을 보장하고 AI worker는 `idempotencyKey`를 멱등 처리한다. 처리 실패는 retry 정책을 거쳐 DLQ로 보낸다.
+- Spring은 outbox로 발행 신뢰성을 보장하고 AI worker는 `idempotencyKey`를 멱등 처리한다.
 - 라이브 STT는 배치가 아니며 Redis Streams §3-3을 사용한다. 트랜스코드는 없고 VOD는 Egress 녹화다.
 
 ### 3-2. AI → Spring callback (HTTP, 서명)
@@ -49,8 +52,11 @@ PPTX ingestion 결과는 `POST /internal/v1/ai/jobs/status`로 보고하며
 
 - `status`: `SUCCEEDED|FAILED`만 사용한다. 진행률 callback은 MVP에서 보내지 않는다.
 - `error`: 실패일 때만 `{ code, message, retryable }`를 포함하고 성공 payload에는 금지한다.
+- 늦게 도착한 index/delete가 단조 증가 `materialVersion`을 역전하면 `error.code=STALE_MATERIAL_VERSION`으로 실패한다.
 - chunk/embedding ID, 처리 개수, bucket/objectKey는 Spring이 소비하지 않으므로 결과에 넣지 않는다.
 - Spring은 `eventId`로 callback을 멱등 처리하고 현재 material version과 다른 늦은 결과가 공식 상태를 되돌리지 못하게 한다.
+- AI worker는 callback 성공 전 RabbitMQ 원 메시지를 ACK하지 않으므로 같은 `jobId`의 callback이 다시 도착할 수 있다. Spring은 HTTP 2xx로 멱등 처리 완료를 응답한다.
+- worker 재시작 뒤 재전달되면 같은 `eventId`의 `occurredAt`이 달라질 수 있다. Spring은 이미 처리한 `eventId`면 body를 다시 적용하거나 비교하지 않고 기존 terminal 결과를 유지한 채 HTTP 2xx를 반환한다.
 - PPTX ingestion의 MVP 결과 transport는 서명 HTTP callback이며 RabbitMQ 결과 event는 후속 확장이다.
 
 라이브 Agent의 readiness·종료·실패도 동일한 서명 HTTP callback transport를 사용한다.

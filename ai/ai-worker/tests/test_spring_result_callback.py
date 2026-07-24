@@ -1,0 +1,71 @@
+import hashlib
+import hmac
+import json
+
+import httpx
+
+from app.adapters.spring_result_callback import SpringResultCallback
+from app.domain import MaterialJob
+
+
+def job() -> MaterialJob:
+    return MaterialJob.model_validate(
+        {
+            "contractVersion": "1",
+            "jobId": "job-1",
+            "idempotencyKey": "key-1",
+            "taskType": "MATERIAL_INDEX",
+            "tenantId": "tenant-1",
+            "courseId": 1,
+            "lessonId": 2,
+            "materialId": 3,
+            "materialVersion": 1,
+            "inputRef": {"bucket": "materials", "objectKey": "one.pptx"},
+            "correlationId": "correlation-1",
+        }
+    )
+
+
+async def test_callback_uses_contract_body_stable_id_and_hmac(monkeypatch) -> None:
+    requests = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(204)
+
+    monkeypatch.setattr("app.adapters.spring_result_callback.time.time", lambda: 1_700_000_000)
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    callback = SpringResultCallback("https://spring/jobs", "s" * 32, client=client)
+
+    await callback.report_success(job())
+    await callback.report_success(job())
+
+    first, second = requests
+    payload = json.loads(first.content)
+    assert payload["status"] == "SUCCEEDED"
+    assert "error" not in payload
+    assert first.headers["Idempotency-Key"] == second.headers["Idempotency-Key"]
+    digest = hmac.new(b"s" * 32, b"1700000000." + first.content, hashlib.sha256).hexdigest()
+    assert first.headers["X-LiveClass-Signature"] == f"v1={digest}"
+
+
+async def test_failure_callback_contains_only_contract_error() -> None:
+    request_seen = None
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal request_seen
+        request_seen = request
+        return httpx.Response(200)
+
+    callback = SpringResultCallback(
+        "https://spring/jobs", "s" * 32, client=httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    )
+
+    await callback.report_failure(job(), code="INVALID_PPTX", message="broken", retryable=False)
+
+    payload = json.loads(request_seen.content)
+    assert payload["error"] == {
+        "code": "INVALID_PPTX",
+        "message": "broken",
+        "retryable": False,
+    }

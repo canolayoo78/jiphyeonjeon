@@ -1,16 +1,30 @@
 # ai-worker
 
-EC2에서 실행하는 durable AI 작업 프로세스다. E1에서는 lifecycle과 관리 probe만 제공하며 RabbitMQ
-PPTX ingestion은 E4에서 구현한다.
+EC2에서 실행하는 durable AI 작업 프로세스다. RabbitMQ에서 material job을 받아 MinIO PPTX를
+검증·파싱·청킹하고 BGE-M3 embedding을 pgvector shadow version으로 저장한 뒤 Spring에 결과를
+callback한다.
 
 ```bash
 cd ai/ai-worker
-uv sync --frozen
-AI_WORKER_INSTANCE_ID=worker-1 \
-AI_WORKER_DATABASE_URL=postgresql+asyncpg://ai_user:secret@localhost:5432/liveclass \
-AI_WORKER_EMBEDDING_REVISION=<PINNED_COMMIT_SHA> \
+uv sync --frozen --extra embedding
 uv run python -m app.main
 ```
+
+실행 환경변수는 `ai/.env` 한 곳에서 관리한다. PowerShell에서는 실행 전에 다음처럼 주입한다.
+
+```powershell
+Get-Content ../.env | ForEach-Object {
+  if ($_ -match '^[^#][^=]*=') {
+    $name, $value = $_ -split '=', 2
+    [Environment]::SetEnvironmentVariable($name, $value, 'Process')
+  }
+}
+uv run python -m app.main
+```
+
+로컬 인프라는 저장소 루트에서 `docker compose up -d postgres rabbitmq minio`로 실행한다.
+Spring은 `ai.material.jobs` direct exchange에 `material.job` routing key로 persistent message를
+발행해야 한다.
 
 DB migration은 runtime보다 높은 DDL 권한 계정으로 실행한다.
 
@@ -22,6 +36,7 @@ uv run alembic upgrade head
 
 runtime DB login은 `ai_app` role을 부여받아야 하며 `core` schema에는 쓸 수 없어야 한다.
 `AI_WORKER_EMBEDDING_REVISION`에는 이동하는 `main` 대신 실제 배포한 BGE-M3 commit hash를 넣는다.
+현재 기본 pin은 `5617a9f`다.
 
 통합 테스트는 이름이 `_test`로 끝나는 전용 DB에서만 실행한다.
 
@@ -30,6 +45,22 @@ AI_WORKER_TEST_DATABASE_URL=postgresql+asyncpg://.../liveclass_ai_test \
 AI_WORKER_ALLOW_DESTRUCTIVE_TEST_DB=1 \
 uv run pytest
 ```
+
+실제 RabbitMQ·MinIO·BGE-M3·pgvector E2E는 로컬 인프라와 비공개 PPTX 경로를 명시적으로 opt-in한다.
+
+```powershell
+$env:AI_WORKER_TEST_DATABASE_URL='postgresql+asyncpg://liveclass:liveclass@localhost:5432/liveclass_ai_test'
+$env:AI_WORKER_ALLOW_DESTRUCTIVE_TEST_DB='1'
+$env:AI_WORKER_ALLOW_DESTRUCTIVE_TEST_BROKER='1'
+$env:AI_WORKER_TEST_RABBITMQ_URL='amqp://liveclass:liveclass@localhost:5672/'
+$env:AI_WORKER_TEST_MINIO_ENDPOINT='localhost:9000'
+$env:AI_WORKER_TEST_PPTX_PATH=(Resolve-Path 'tests/fixtures/pptx/sample-lecture.pptx')
+$env:AI_WORKER_RUN_E2E='1'
+uv run pytest tests/test_material_ingestion_e2e.py -q
+```
+
+이 테스트는 INDEX·ACTIVE 전환·DELETE·poison DLQ·5초 지연 3회 retry 소진을 검증하고 테스트
+bucket과 DB schema를 정리한다. PPTX 원문은 출력하지 않는다.
 
 전용 DB는 `_test`로 끝나고 `core`, `ai`, `alembic_version`이 모두 없는 빈 DB여야 한다. 테스트는
 migration downgrade와 fixture schema 삭제를 수행하므로 공유 테스트 DB에는 이 opt-in을 사용하지 않는다.
