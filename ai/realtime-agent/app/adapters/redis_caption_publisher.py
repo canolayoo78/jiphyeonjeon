@@ -5,7 +5,7 @@ from redis.asyncio import Redis
 from app.captions.models import CaptionDelta, CaptionStreamCompleted
 
 
-def _to_stream_fields(event: CaptionDelta | CaptionStreamCompleted) -> dict[str, str | int]:
+def _to_stream_fields(event: CaptionDelta | CaptionStreamCompleted) -> dict[str, str]:
     values = asdict(event)
     return {
         "eventId": values["event_id"],
@@ -15,14 +15,14 @@ def _to_stream_fields(event: CaptionDelta | CaptionStreamCompleted) -> dict[str,
         **(
             {
                 "sttSessionId": values["stt_session_id"],
-                "sequence": values["sequence"],
-                "audioEndMs": values["audio_end_ms"],
+                "sequence": str(values["sequence"]),
+                "audioEndMs": str(values["audio_end_ms"]),
                 "delta": values["delta"],
             }
             if isinstance(event, CaptionDelta)
             else {
-                "lastSequence": values["last_sequence"],
-                "audioEndMs": values["audio_end_ms"],
+                "lastSequence": str(values["last_sequence"]),
+                "audioEndMs": str(values["audio_end_ms"]),
                 "reason": values["reason"],
             }
         ),

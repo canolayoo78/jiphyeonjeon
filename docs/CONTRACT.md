@@ -80,7 +80,7 @@ Spring은 timestamp 허용 오차를 5분으로 제한하고 constant-time signa
 - delta: `caption.delta { eventId, type, contractVersion, sessionId, sttSessionId, sequence, audioEndMs, delta }`
 - 종료: `caption.stream.completed { eventId, type, contractVersion, sessionId, lastSequence, audioEndMs, reason }`
 - `sessionId`는 한 번의 LiveClass 라이브 실행을 나타내는 변경 불가능한 문자열 ID이며 Stream entry의 라우팅·저장 기준이다. dispatch metadata에서는 1~128자의 영문자·숫자와 `._:-`만 허용하고 숫자 JSON 값이나 앞뒤 공백을 허용하지 않는다.
-- `sequence`는 같은 `sessionId` 안에서 단조 증가한다. 공백과 문장부호도 유효한 `delta`다.
+- `sequence`는 1부터 같은 `sessionId` 안에서 단조 증가한다. `sequence`·`lastSequence`·`audioEndMs`는 선행 0 없는 18자리 이하 십진 문자열이며, `lastSequence`와 `audioEndMs`만 `"0"`을 허용한다. 모든 값이 교차 언어 signed 64-bit 범위에 안전하도록 19자리 값은 거부한다. 공백과 문장부호도 유효한 `delta`다.
 - Java는 `spring-live`, Python 실시간 Q&A는 `ai-rag-live`라는 **서로 다른 consumer group**을 사용해 같은 entry를 각각 모두 소비한다. 같은 group의 consumer끼리는 entry를 나눠 처리한다.
 - Java가 live delta 원본을 저장한다. Python은 자막을 DB에 중복 저장하지 않는다.
 - Markdown 정제본은 2주차 재검토까지 이 확정 계약에서 제외한다. 실시간 `ai:captions:live`와 섞지 않는다.

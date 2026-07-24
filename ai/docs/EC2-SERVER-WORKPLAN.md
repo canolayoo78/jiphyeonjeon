@@ -132,7 +132,7 @@ Spring: 인증·수강 권한·lesson/session 범위 검증
 | `contracts` | 위치 확정 | 책임·경계 문서 완료, Java/Python fixture와 schema는 E2에서 구현 |
 | PostgreSQL `ai` 스키마 | E3 완료 | Alembic migration, BGE-M3 vector(1024), shadow version 전환·권한 통합 테스트 |
 | PPTX ingestion | E4 완료 | 실제 RabbitMQ·MinIO·PostgreSQL·BGE-M3 등록·삭제·retry/DLQ 검증 완료 |
-| 최근 자막 context consumer | 미구현 | 독립 consumer group과 session 격리 테스트 |
+| 최근 자막 context consumer | E5 완료 | 독립 consumer group, session 격리·bounded context, 실제 Redis 재시작 복구 검증 |
 | RAG Q&A SSE | 미구현 | 정상·근거 부족·timeout·취소·scope 누출 테스트 |
 | 용어 기능 | 보류 | CP3 indexing/Q&A 안정화 후 범위 재결정 |
 | 정제 자막 | 보류 | 실시간 자막과 분리해 2주차 이후 재검토 |
@@ -209,14 +209,18 @@ worker 관리 HTTP는 기본 `127.0.0.1:8011`이며 업무 API가 아니다. 컨
 
 권장 커밋: `feat: 실시간 자막 RAG 문맥 소비`
 
-- [ ] `ai-rag-live` consumer group으로 `ai:captions:live`를 읽는다.
-- [ ] `sessionId`별 bounded context와 `contextTimeMs` 범위 검색을 구현한다.
-- [ ] 다른 session의 delta가 섞이지 않도록 격리한다.
-- [ ] 공백·문장부호, 중복 event, sequence gap, completed를 처리한다.
-- [ ] Redis 장애와 consumer 재시작 시 코어 기능을 막지 않는다.
-- [ ] lag, pending, dropped context를 metric으로 노출한다.
+- [x] `ai-rag-live` consumer group으로 `ai:captions:live`를 읽는다.
+- [x] `sessionId`별 bounded context와 `contextTimeMs` 범위 검색을 구현한다.
+- [x] 다른 session의 delta가 섞이지 않도록 격리한다.
+- [x] 공백·문장부호, 중복 event, sequence gap, completed를 처리한다.
+- [x] Redis 장애와 consumer 재시작 시 코어 기능을 막지 않는다.
+- [x] lag, pending, dropped context를 metric으로 노출한다.
 
 완료 증거: 실제 Redis에서 `spring-live`와 독립적으로 같은 entry를 소비하는 통합 테스트.
+
+2026-07-24 E5 검증에서 격리 Redis DB의 같은 entry를 `spring-live`와 `ai-rag-live`가 각각
+소비·ACK했고, 동일 consumer 이름으로 재시작했을 때 미ACK PEL을 먼저 복구해 context를 재구성했다.
+인메모리 context의 단일 replica·재시작 경계와 복구 정책은 canola ADR-0024에 기록했다.
 
 ### E6. 근거 기반 Q&A SSE
 
@@ -240,6 +244,8 @@ worker 관리 HTTP는 기본 `127.0.0.1:8011`이며 업무 API가 아니다. 컨
 - [ ] RabbitMQ, PostgreSQL/pgvector, MinIO/S3, 앱 Redis 연결을 배포 설정에 주입한다.
 - [ ] internal API는 공인망에 노출하지 않고 Spring만 허용한다.
 - [ ] timeout, connection pool, retry/DLQ, graceful shutdown을 실제 컨테이너에서 검증한다.
+- [ ] 공유 context 저장소 도입 전까지 `ai-api` replica를 1로 강제하고 배포 manifest를 검사한다.
+- [ ] 종료 grace 이후 강제 종료까지 포함해 멈춘 consumer가 컨테이너 종료를 막지 않는지 검증한다.
 - [ ] secret이 image, Git, 로그에 포함되지 않는지 검사한다.
 - [ ] metric과 readiness를 운영 수집기에 연결한다.
 
@@ -308,5 +314,5 @@ duration_ms, retry_count, error_code
 - 대표 `jobId`·`requestId`·Redis entry 또는 SSE 종료 event
 - 완료하지 않은 항목과 다음 커밋 한 개
 
-E4의 RabbitMQ ingestion과 PPTX index pipeline은 실제 인프라 E2E까지 완료했다. 다음 작업은
-**E5: 실시간 자막 rolling context**이며 앱 Redis를 독립 consumer group으로 소비한다.
+E5의 실시간 자막 rolling context는 독립 consumer group과 실제 Redis 복구 검증까지 완료했다. 다음 작업은
+**E6: 근거 기반 Q&A SSE**이며 active PPTX와 최근 자막 context를 함께 검색한다.

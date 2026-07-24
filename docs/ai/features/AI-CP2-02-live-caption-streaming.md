@@ -6,7 +6,7 @@ services:
 milestone: "CP2"
 status: "mvp-ready"
 owner: "AI"
-last_updated: "2026-07-21"
+last_updated: "2026-07-24"
 triggers:
   - "LiveKit 강사 microphone audio track"
 contracts:
@@ -126,8 +126,8 @@ Provider의 `seq`는 chunk와 partial 전체에 걸친 번호라 자막 entry가
   "contractVersion": "1",
   "sessionId": "ses_01J...",
   "sttSessionId": "03615492da53479a906aae055aa34064",
-  "sequence": 42,
-  "audioEndMs": 32200,
+  "sequence": "42",
+  "audioEndMs": "32200",
   "delta": " "
 }
 ```
@@ -139,8 +139,8 @@ Provider의 `seq`는 chunk와 partial 전체에 걸친 번호라 자막 entry가
 | `contractVersion` | payload 계약 버전 |
 | `sessionId` | LiveClass의 한 번의 라이브 실행 ID. 라우팅·저장 기준 |
 | `sttSessionId` | Nemotron 내부 streaming session ID. 운영 추적용 |
-| `sequence` | 같은 `sessionId` 안에서 0부터 단조 증가하는 자막 delta 번호 |
-| `audioEndMs` | 해당 delta가 반영한 세션 상대 audio 끝 위치 |
+| `sequence` | 같은 `sessionId` 안에서 1부터 단조 증가하는 18자리 이하 십진 문자열 |
+| `audioEndMs` | 해당 delta가 반영한 세션 상대 audio 끝 위치. 18자리 이하 비음수 십진 문자열 |
 | `delta` | 모델이 새로 출력한 문자열. 공백과 문장부호도 보존 |
 
 `roomName`과 `lessonId`는 dispatch와 Java의 session 매핑에 이미 있으므로 live entry의 라우팅 키로 중복 사용하지 않는다. 필요하면 관측 로그에는 포함할 수 있다.
@@ -209,8 +209,8 @@ Java: session을 ENDING으로 전환하고 Python agent에 입력 종료 요청
   "type": "caption.stream.completed",
   "contractVersion": "1",
   "sessionId": "ses_01J...",
-  "lastSequence": 428,
-  "audioEndMs": 1832400,
+  "lastSequence": "428",
+  "audioEndMs": "1832400",
   "reason": "SESSION_ENDED"
 }
 ```
@@ -236,7 +236,7 @@ MVP에서는 연결이 정상 유지된다는 전제에서 live delta 경로를 
 - [x] live 자막 원본의 영속 저장 오너가 Java로 정해져 있고 refined 흐름과 분리됐다.
 - [ ] Python producer와 Java consumer가 같은 fixture를 검증하는 계약 테스트가 통과한다.
 - [ ] 공백·문장부호를 포함한 engine delta가 변형 없이 전달된다.
-- [ ] `sequence` 단조 증가와 `audioEndMs` 불변식 테스트가 통과한다.
+- [x] `sequence` 단조 증가와 `audioEndMs` 불변식 테스트가 통과한다.
 - [ ] Java와 Python consumer group이 같은 entry를 각각 소비하는 통합 테스트가 통과한다.
 - [ ] flush 완료 이벤트 뒤 room이 종료되는 정상 경로와 timeout 경로를 검증한다.
 - [ ] MVP 구현 뒤 측정한 동시 room·하드웨어 조건, 지연·정확도 결과를 후속 기준으로 기록한다.

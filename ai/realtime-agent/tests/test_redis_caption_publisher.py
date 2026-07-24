@@ -5,9 +5,7 @@ from app.captions.models import CaptionDelta, CaptionStreamCompleted
 
 
 def test_delta_uses_camel_case_shared_contract_fields() -> None:
-    fields = _to_stream_fields(
-        CaptionDelta("event-1", "session-1", "stt-1", 3, 120, " 안녕")
-    )
+    fields = _to_stream_fields(CaptionDelta("event-1", "session-1", "stt-1", 3, 120, " 안녕"))
 
     assert fields == {
         "eventId": "event-1",
@@ -15,8 +13,8 @@ def test_delta_uses_camel_case_shared_contract_fields() -> None:
         "contractVersion": "1",
         "sessionId": "session-1",
         "sttSessionId": "stt-1",
-        "sequence": 3,
-        "audioEndMs": 120,
+        "sequence": "3",
+        "audioEndMs": "120",
         "delta": " 안녕",
     }
 
@@ -27,16 +25,16 @@ def test_completed_uses_last_sequence_without_provider_fields() -> None:
     )
 
     assert fields["type"] == "caption.stream.completed"
-    assert fields["lastSequence"] == 3
+    assert fields["lastSequence"] == "3"
     assert "sttSessionId" not in fields
 
 
 class FakeRedis:
     def __init__(self, error: BaseException | None = None) -> None:
         self.error = error
-        self.calls: list[tuple[str, dict[str, str | int]]] = []
+        self.calls: list[tuple[str, dict[str, str]]] = []
 
-    async def xadd(self, key: str, fields: dict[str, str | int]) -> str:
+    async def xadd(self, key: str, fields: dict[str, str]) -> str:
         self.calls.append((key, fields))
         if self.error is not None:
             raise self.error

@@ -10,4 +10,4 @@ Java와 Python AI 서비스가 같은 payload를 검증하기 위한 schema와 f
 - RAG Q&A: 요청과 `answer.delta|done|insufficient|error` SSE event 검증
 
 RabbitMQ exchange/queue/routing key와 retry/DLQ는 E4에서 확정한다. schema 변경은 정본 문서와 fixture,
-`ai-api`·`ai-worker` 계약 테스트를 같은 커밋에서 함께 바꾼다.
+그리고 영향을 받는 producer·consumer 서비스의 계약 테스트를 같은 커밋에서 함께 바꾼다.

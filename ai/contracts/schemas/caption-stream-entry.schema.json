@@ -9,14 +9,25 @@
   "$defs": {
     "identifier": {"type": "string", "minLength": 1, "maxLength": 128},
     "sessionId": {"type": "string", "pattern": "^[A-Za-z0-9._:-]{1,128}$"},
-    "nonNegativeIntegerString": {"type": "string", "pattern": "^(0|[1-9][0-9]*)$"},
+    "nonNegativeIntegerString": {
+      "type": "string",
+      "maxLength": 18,
+      "pattern": "^(0|[1-9][0-9]*)$",
+      "description": "Unsigned decimal capped so every value fits a signed 64-bit consumer."
+    },
+    "positiveIntegerString": {
+      "type": "string",
+      "maxLength": 18,
+      "pattern": "^[1-9][0-9]*$",
+      "description": "Positive decimal capped so every value fits a signed 64-bit consumer."
+    },
     "delta": {
       "type": "object", "additionalProperties": false,
       "required": ["eventId", "type", "contractVersion", "sessionId", "sttSessionId", "sequence", "audioEndMs", "delta"],
       "properties": {
         "eventId": {"$ref": "#/$defs/identifier"}, "type": {"const": "caption.delta"}, "contractVersion": {"const": "1"},
         "sessionId": {"$ref": "#/$defs/sessionId"}, "sttSessionId": {"$ref": "#/$defs/identifier"},
-        "sequence": {"type": "string", "pattern": "^[1-9][0-9]*$"}, "audioEndMs": {"$ref": "#/$defs/nonNegativeIntegerString"},
+        "sequence": {"$ref": "#/$defs/positiveIntegerString"}, "audioEndMs": {"$ref": "#/$defs/nonNegativeIntegerString"},
         "delta": {"type": "string", "minLength": 1, "maxLength": 10000}
       }
     },

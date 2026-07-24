@@ -85,7 +85,7 @@ eventId, type, contractVersion, sessionId,
 lastSequence, audioEndMs, reason
 ```
 
-- `sequence`는 같은 session에서 단조 증가한다.
+- `sequence`는 같은 session에서 1부터 단조 증가한다. `sequence`·`lastSequence`·`audioEndMs`는 signed 64-bit 교차 언어 안전성을 위해 최대 18자리 십진 문자열만 허용한다.
 - `delta`는 append-only이며 선행 공백과 문장부호도 데이터다.
 - Spring은 `spring-live`, 향후 Python RAG는 `ai-rag-live`라는 서로 다른 consumer group을 쓴다.
 - Java가 원본 delta를 저장하며 Python은 같은 자막을 DB에 중복 저장하지 않는다.

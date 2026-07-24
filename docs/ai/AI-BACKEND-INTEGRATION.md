@@ -398,8 +398,8 @@ Markdown 정제기는 이 consumer group으로 live Stream을 다시 읽지 않�
   "contractVersion": "1",
   "sessionId": "session-uuid",
   "sttSessionId": "nemotron-session-id",
-  "sequence": 42,
-  "audioEndMs": 557000,
+  "sequence": "42",
+  "audioEndMs": "557000",
   "delta": "오늘은 LangGraph를"
 }
 ```
@@ -411,8 +411,8 @@ Markdown 정제기는 이 consumer group으로 live Stream을 다시 읽지 않�
 | `contractVersion` | payload 계약 버전 |
 | `sessionId` | Java가 SSE 대상 강의 방과 저장 위치를 찾는 LiveClass 라이브 실행 ID |
 | `sttSessionId` | Nemotron 내부 streaming session 추적 ID |
-| `sequence` | 같은 `sessionId` 안에서 단조 증가하는 자막 전용 순서 |
-| `audioEndMs` | 이번 delta까지 인식한 세션 상대 audio 끝 위치 |
+| `sequence` | 같은 `sessionId` 안에서 1부터 단조 증가하는 18자리 이하 십진 문자열 |
+| `audioEndMs` | 이번 delta까지 인식한 세션 상대 audio 끝 위치. 18자리 이하 비음수 십진 문자열 |
 | `delta` | 뒤에 추가할 모델 출력. 공백과 문장부호도 보존 |
 
 Java는 entry를 다음 SSE로 변환한다.

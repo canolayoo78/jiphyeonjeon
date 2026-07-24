@@ -71,6 +71,28 @@ def test_caption_redis_fields_remain_strings() -> None:
         validate("caption-stream-entry.schema.json", payload)
 
 
+@pytest.mark.parametrize(
+    ("fixture_name", "field_name"),
+    [
+        ("caption-delta.valid.json", "sequence"),
+        ("caption-delta.valid.json", "audioEndMs"),
+        ("caption-completed.valid.json", "lastSequence"),
+        ("caption-completed.valid.json", "audioEndMs"),
+    ],
+)
+def test_caption_numeric_strings_are_limited_to_eighteen_digits(
+    fixture_name: str, field_name: str
+) -> None:
+    accepted = load_json(f"fixtures/{fixture_name}")
+    accepted[field_name] = "9" * 18
+    validate("caption-stream-entry.schema.json", accepted)
+
+    rejected = load_json(f"fixtures/{fixture_name}")
+    rejected[field_name] = "9" * 19
+    with pytest.raises(ValidationError):
+        validate("caption-stream-entry.schema.json", rejected)
+
+
 @pytest.mark.parametrize("invalid_session_id", [" ", "한글", "a" * 129])
 def test_caption_rejects_invalid_session_id(invalid_session_id: str) -> None:
     payload = load_json("fixtures/caption-delta.valid.json")
