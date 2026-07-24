@@ -34,6 +34,11 @@ class Settings(BaseSettings):
     embedding_model: str = "BAAI/bge-m3"
     embedding_revision: str = Field(pattern=r"^[0-9a-f]{7,64}$")
     embedding_dimensions: Literal[1024] = 1024
+    embedding_device: str = Field(
+        default="cuda",
+        pattern=r"^(?:cpu|cuda(?::(?:0|[1-9][0-9]*))?)$",
+    )
+    embedding_batch_size: int = Field(default=4, ge=1, le=64)
 
 
 @lru_cache

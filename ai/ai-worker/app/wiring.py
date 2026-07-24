@@ -31,7 +31,12 @@ def build_worker_runtime(settings: Settings, state: WorkerState) -> WorkerRuntim
     )
     processor = ProcessMaterialJob(
         assets,
-        BgeM3EmbeddingModel(settings.embedding_model, settings.embedding_revision),
+        BgeM3EmbeddingModel(
+            settings.embedding_model,
+            settings.embedding_revision,
+            device=settings.embedding_device,
+            batch_size=settings.embedding_batch_size,
+        ),
         PgvectorIndexRepository(engine),
         model_name=settings.embedding_model,
         model_revision=settings.embedding_revision,

@@ -39,6 +39,8 @@ def test_bge_m3_storage_dimension_is_fixed() -> None:
 
     assert settings.embedding_model == "BAAI/bge-m3"
     assert settings.embedding_dimensions == 1024
+    assert settings.embedding_device == "cuda"
+    assert settings.embedding_batch_size == 4
 
 
 def test_rejects_non_bge_m3_storage_dimension() -> None:
@@ -49,6 +51,22 @@ def test_rejects_non_bge_m3_storage_dimension() -> None:
 def test_rejects_moving_embedding_revision() -> None:
     with pytest.raises(ValidationError):
         Settings(**{**REQUIRED, "embedding_revision": "main"})
+
+
+@pytest.mark.parametrize("device", ["gpu", "cuda:-1", "cuda:01", "CUDA"])
+def test_rejects_invalid_embedding_device(device: str) -> None:
+    with pytest.raises(ValidationError):
+        Settings(**REQUIRED, embedding_device=device)
+
+
+@pytest.mark.parametrize("device", ["cpu", "cuda", "cuda:0", "cuda:12"])
+def test_accepts_supported_embedding_device(device: str) -> None:
+    assert Settings(**REQUIRED, embedding_device=device).embedding_device == device
+
+
+def test_rejects_invalid_embedding_batch_size() -> None:
+    with pytest.raises(ValidationError):
+        Settings(**REQUIRED, embedding_batch_size=0)
 
 
 def test_load_settings_fails_when_required_environment_is_missing(monkeypatch) -> None:

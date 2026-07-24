@@ -1,14 +1,32 @@
 # ai-worker
 
 EC2에서 실행하는 durable AI 작업 프로세스다. RabbitMQ에서 material job을 받아 MinIO PPTX를
-검증·파싱·청킹하고 BGE-M3 embedding을 pgvector shadow version으로 저장한 뒤 Spring에 결과를
-callback한다.
+검증·파싱·청킹하고 embedding을 pgvector shadow version으로 저장한 뒤 Spring에 결과를 callback한다.
+현재는 로컬 CUDA 검증을 위해 BGE-M3 adapter가 프로세스 안에서 실행된다. 운영 목표는 ADR-0025에
+따라 EC2의 이 프로세스는 유지하고 embedding inference만 GPU runtime으로 원격 호출하는 구조다.
+
+### 현재 로컬 CUDA 실행
 
 ```bash
 cd ai/ai-worker
-uv sync --frozen --extra embedding
-uv run python -m app.main
+uv sync --locked --extra embedding
+uv run --locked --extra embedding python -m app.main
 ```
+
+`embedding` extra는 PyTorch CUDA 13.0 빌드로 고정된다. 로컬과 향후 GPU runtime에는 NVIDIA
+driver R580 이상이 필요하다. CUDA 사용 가능 여부는 기동 전 다음처럼 확인한다.
+
+```powershell
+uv run --locked --extra embedding python -c "import torch; print(torch.__version__, torch.version.cuda, torch.cuda.is_available(), torch.cuda.get_device_name(0))"
+```
+
+`AI_WORKER_EMBEDDING_DEVICE=cuda` 또는 `cuda:N`을 지정했는데 CUDA를 사용할 수 없으면 모델을
+adapter를 조립할 때 실패한다. 운영에서 CPU로 자동 fallback하지 않는다. `cpu`는 명시적인 개발 진단에만
+사용한다.
+
+EC2에는 `embedding` extra를 설치하지 않는다. remote embedding adapter는 아직 미구현이므로 현재
+코드로 EC2에서 실제 material embedding job 완료를 주장하지 않는다. RabbitMQ·MinIO·DB 인프라 E2E는
+아래처럼 결정적 test embedder로 모델 실행과 분리해 검증한다.
 
 실행 환경변수는 `ai/.env` 한 곳에서 관리한다. PowerShell에서는 실행 전에 다음처럼 주입한다.
 
@@ -69,8 +87,16 @@ bucket과 DB schema를 정리한다. PPTX 원문은 출력하지 않는다.
 ```powershell
 $env:AI_WORKER_TEST_PPTX_PATH=(Resolve-Path 'tests/fixtures/pptx/sample-lecture.pptx')
 $env:AI_WORKER_RUN_REAL_EMBEDDING='1'
-uv run pytest tests/test_real_pptx_smoke.py -q
+$env:AI_WORKER_EMBEDDING_DEVICE='cuda'
+$env:AI_WORKER_EMBEDDING_BATCH_SIZE='4'
+# 사내망에서 Hugging Face Xet 다운로드가 멈출 때 일반 HTTPS를 사용한다.
+$env:HF_HUB_DISABLE_XET='1'
+uv run --locked --extra embedding pytest -p no:cacheprovider tests/test_real_pptx_smoke.py -q
 ```
+
+이 smoke는 실제 PPTX 전체 chunk를 BGE-M3로 처리하고 1024차원 unit norm과 CUDA peak memory
+사용을 함께 검증한다. 로컬 GPU 결과는 실행 경로 증거이며 운영 GPU의 동시 STT 처리 용량을
+보장하지 않는다.
 
 전용 DB는 `_test`로 끝나고 `core`, `ai`, `alembic_version`이 모두 없는 빈 DB여야 한다. 테스트는
 migration downgrade와 fixture schema 삭제를 수행하므로 공유 테스트 DB에는 이 opt-in을 사용하지 않는다.

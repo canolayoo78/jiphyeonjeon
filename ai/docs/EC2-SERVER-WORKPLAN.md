@@ -131,7 +131,9 @@ Spring: 인증·수강 권한·lesson/session 범위 검증
 | `ai-worker` | E4 완료 | RabbitMQ consumer·PPTX pipeline과 실제 인프라 통합 검증 완료 |
 | `contracts` | 위치 확정 | 책임·경계 문서 완료, Java/Python fixture와 schema는 E2에서 구현 |
 | PostgreSQL `ai` 스키마 | E3 완료 | Alembic migration, BGE-M3 vector(1024), shadow version 전환·권한 통합 테스트 |
-| PPTX ingestion | E4 완료 | 실제 RabbitMQ·MinIO·PostgreSQL·BGE-M3 등록·삭제·retry/DLQ 검증 완료 |
+| PPTX ingestion | E4 완료 | 실제 RabbitMQ·MinIO·PostgreSQL + 계약 호환 test embedder로 등록·삭제·retry/DLQ 검증 |
+| BGE-M3 로컬 CUDA smoke | 완료 | RTX 4050에서 실제 모델 17 chunks·1024d unit norm·peak 2185.1 MiB 검증 |
+| BGE-M3 원격 GPU runtime 연동 | 미구현 | ADR-0025의 remote adapter·내부 inference 계약 구현 필요 |
 | 최근 자막 context consumer | E5 완료 | 독립 consumer group, session 격리·bounded context, 실제 Redis 재시작 복구 검증 |
 | RAG Q&A SSE | 미구현 | 정상·근거 부족·timeout·취소·scope 누출 테스트 |
 | 용어 기능 | 보류 | CP3 indexing/Q&A 안정화 후 범위 재결정 |
@@ -201,9 +203,14 @@ worker 관리 HTTP는 기본 `127.0.0.1:8011`이며 업무 API가 아니다. 컨
 
 완료 증거: 실제 RabbitMQ·MinIO·PostgreSQL 통합 테스트와 고정 최소 PPTX fixture.
 
-2026-07-24 E4 검증에서 사용자 제공 PPTX를 원문 출력 없이 `17 pages / 87 blocks / 17 chunks`로
-처리했고 BGE-M3 `1024`차원 unit vector 저장을 확인했다. 같은 E2E에서 INDEX·중복 INDEX·DELETE·
-중복 DELETE, poison DLQ, missing object의 5초 지연 3회 retry와 DLQ를 실제 컨테이너로 통과했다.
+2026-07-24 E4 인프라 검증에서 사용자 제공 PPTX를 원문 출력 없이
+`17 pages / 87 blocks / 17 chunks`로 처리했다. 이 E2E는 BGE-M3 계약과 같은 `1024`차원 unit
+vector를 반환하는 결정적 test embedder를 사용해 INDEX·중복 INDEX·DELETE·중복 DELETE, poison
+DLQ, missing object의 5초 지연 3회 retry와 DLQ를 실제 컨테이너로 통과했다.
+
+실제 BGE-M3는 별도 CUDA smoke에서 RTX 4050, `torch 2.13.0+cu130`으로 같은 PPTX의 17 chunks를
+임베딩해 1024차원 unit norm과 peak allocated 2185.1 MiB를 확인했다. 이 smoke는 DB·MinIO lifecycle
+E2E나 운영 GPU의 STT 동시 수용량 증거가 아니다. 운영 EC2→GPU remote adapter는 아직 미구현이다.
 
 ### E5. 실시간 자막 rolling context
 

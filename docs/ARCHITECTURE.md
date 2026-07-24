@@ -23,8 +23,13 @@
 | 미디어 | **LiveKit self-host(SFU) + Egress(녹화→HLS) + MinIO + nginx** | [0004](decisions/songjeongki/0004-media-livekit-selfhost.md)·[0010](decisions/songjeongki/0010-self-host-vod.md) |
 | LLM | 외부 API → model gateway(추후 로컬) | — |
 
-- 배포: **EC2 애플리케이션/미디어 노드**(Spring·LiveKit/Egress·Redis) + **별도 GPU 노드**(`realtime-agent` STT만). GPU 노드는 EC2의 LiveKit에 agent로 등록·room 오디오를 구독하고, EC2 Redis Streams에 자막을 발행한다. 근거: [canola ADR-0020](decisions/canola/0020-stt-only-gpu-node.md).
-- `ai-api`·`ai-worker`는 CP3 착수 전까지 GPU 서버에 올리지 않는다. FE dev 8083 / Spring 8080.
+- BGE-M3 GPU runtime은 `ai-api`·`ai-worker`의 내부 inference adapter이며 네 번째 제품 서비스로
+  계산하지 않는다.
+- 배포: **EC2 애플리케이션/미디어 노드**(Spring·LiveKit/Egress·Redis·`ai-api`·`ai-worker`) +
+  **별도 GPU 노드**(`realtime-agent` STT + BGE-M3 inference runtime). GPU 노드는 EC2의 LiveKit에
+  agent로 등록해 자막을 발행하며, EC2 Python 서비스에는 embedding inference만 제공한다. 근거:
+  [canola ADR-0020](decisions/canola/0020-stt-only-gpu-node.md)·[ADR-0025](decisions/canola/0025-bge-m3-gpu-inference-placement.md).
+- `ai-api`·`ai-worker` 자체는 GPU 서버에 올리지 않는다. FE dev 8083 / Spring 8080.
 
 ## 핵심 원칙 (플레인 분리)
 1. **React는 Spring으로만** 업무·AI 요청. Python AI는 외부 비노출(권한·정책·비용을 Spring이 검증).
@@ -51,11 +56,12 @@ flowchart LR
     API["ai-api (CP3 이후)"]
     WK["ai-worker (CP3 이후)"]
   end
-  subgraph GPU["GPU 서버 — STT 전용"]
+  subgraph GPU["GPU 서버 — AI inference"]
     AG["realtime-agent<br/>LiveKit agent + VAD + STT"]
     MODEL["로컬 STT 모델/runtime"]
+    EMB["BGE-M3 inference runtime<br/>1024d unit norm"]
   end
-  GW["외부 model gateway<br/>(LLM/embed, CP3 이후)"]
+  GW["외부 LLM gateway<br/>(CP3 이후)"]
 
   FE -- "REST/SSE/WS" --> SP
   FE -- "WebRTC (라이브)" --> LK
@@ -77,10 +83,12 @@ flowchart LR
   NGX --> OBJ
   API --> PG
   API --> GW
+  API -. "질문 embedding<br/>(사설망, CP3)" .-> EMB
   WK --> PG
+  WK -. "문서 embedding<br/>(사설망, CP3)" .-> EMB
 ```
 
-### 초기 배포 네트워크 경계
+### 배포 네트워크 경계
 
 | 출발 | 도착 | 용도 | 노출 원칙 |
 |---|---|---|---|
@@ -88,8 +96,12 @@ flowchart LR
 | GPU `realtime-agent` | LiveKit(EC2) | agent 등록, job 수신, room 오디오 구독 | 사설망/VPN 또는 TLS endpoint |
 | GPU `realtime-agent` | 앱 Redis(EC2) | session lease, `caption.*` Streams 발행 | **6379 인터넷 공개 금지**, 보안그룹에서 GPU만 허용 |
 | GPU `realtime-agent` | Spring(EC2) | 준비·실행·종료 상태 callback | internal HTTPS + 서명 검증 |
+| EC2 `ai-worker`·`ai-api` | GPU BGE runtime | 문서·질문 embedding 추론 | 사설망, 인증, bounded request·timeout; 외부 공개 금지 |
 
-Spring이 GPU 프로세스를 직접 기동하거나 오디오를 중계하지 않는다. Spring은 LiveKit에 dispatch를 만들고, 이미 실행 중인 GPU `realtime-agent`가 LiveKit에서 job과 오디오를 받아 처리한다. EC2의 **앱 Redis**와 LiveKit/Egress용 Redis는 논리·인증·용도를 분리한다([canola ADR-0006](decisions/canola/0006-separate-app-and-livekit-redis.md)).
+Spring이 GPU 프로세스를 직접 기동하거나 오디오를 중계하지 않는다. Spring은 LiveKit에 dispatch를
+만들고, 이미 실행 중인 GPU `realtime-agent`가 LiveKit에서 job과 오디오를 받아 처리한다. BGE
+runtime은 EC2 Python의 내부 inference 대상이며 RabbitMQ·MinIO·DB·Spring credential을 갖지 않는다.
+EC2의 **앱 Redis**와 LiveKit/Egress용 Redis는 논리·인증·용도를 분리한다([canola ADR-0006](decisions/canola/0006-separate-app-and-livekit-redis.md)).
 
 ## 데이터플로우
 
@@ -130,11 +142,14 @@ sequenceDiagram
   actor S as 학생(FE)
   participant SP as Spring
   participant API as ai-api(FastAPI)
+  participant EMB as BGE runtime(GPU)
   participant PG as pgvector
   participant GW as LLM Gateway
   S->>SP: 질문 + lessonId + 현재시각 + difficulty
   SP->>SP: 인증·수강·AI정책·비용한도
   SP->>API: internal (검증된 scope)
+  API->>EMB: 질문 embedding (internal)
+  EMB-->>API: 1024d unit-norm vector
   API->>PG: FTS + vector, scope filter, RRF
   PG-->>API: 근거 후보(자료·자막)
   API->>GW: 프롬프트 + 근거
@@ -149,7 +164,8 @@ flowchart LR
   ST["라이브 STT transcript(ai)"] --> CH["chunk"]
   M["강사 PPTX 업로드"] --> MP["ai-worker: PPTX 파싱"]
   MP --> CH
-  CH --> EM["embedding → pgvector"]
+  CH --> EMB["BGE runtime(GPU)"]
+  EMB --> EM["vector → pgvector"]
   EM --> CAND["용어·노트·퀴즈 후보(ai)"]
   CAND --> REV["강사 수정·게시 → core(published_transcript·glossary_term…)"]
 ```
@@ -191,5 +207,5 @@ flowchart LR
 ## 열린 항목 (구현 직전 상세)
 - Spring↔RabbitMQ 잡 envelope·callback, Redis Streams STT 메시지 스키마 → [CONTRACT.md](CONTRACT.md)
 - 세션시계 변환 기준(LiveKit 트랙 타임스탬프 → 세션 t)
-- 한국어 STT 공급자 bake-off, 임베딩 모델, RAG 평가 게이트(고도화)
+- 한국어 STT 공급자 bake-off, BGE-M3 검색 품질과 RAG 평가 게이트(고도화)
 - LiveKit·Egress·TURN·nginx self-host Docker Compose 구성

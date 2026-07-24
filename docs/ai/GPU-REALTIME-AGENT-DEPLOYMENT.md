@@ -1,8 +1,13 @@
 # GPU realtime-agent 배포 범위
 
-> 결정: [canola ADR-0020](../decisions/canola/0020-stt-only-gpu-node.md) · 전체 구조: [ARCHITECTURE.md](../ARCHITECTURE.md) · 환경변수 템플릿: [`ai/.env.example`](../../ai/.env.example)
+> 결정: [canola ADR-0020](../decisions/canola/0020-stt-only-gpu-node.md) · 후속 BGE 배치:
+> [ADR-0025](../decisions/canola/0025-bge-m3-gpu-inference-placement.md) · 전체 구조:
+> [ARCHITECTURE.md](../ARCHITECTURE.md) · 환경변수 템플릿: [`ai/.env.example`](../../ai/.env.example)
 
 초기 H200 서버에는 **`realtime-agent` 전체와 로컬 STT 모델만** 배포한다. Spring, LiveKit, Redis, `ai-api`, `ai-worker`는 EC2에 남긴다.
+
+이 문서는 CP2 realtime-agent 전용 배포 절차다. CP3 BGE-M3는 추론 runtime만 별도 배포하며 현재
+그 package와 기동 절차는 미구현이다. 이 문서의 realtime-agent 트리에 BGE 코드를 섞지 않는다.
 
 ## 1. GPU 서버로 가져갈 범위
 

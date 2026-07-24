@@ -18,7 +18,18 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-embedding = ["sentence-transformers>=5,<6"]
+embedding = [
+    "sentence-transformers>=5,<6",
+    "torch==2.13.0+cu130",
+]
+
+[tool.uv.sources]
+torch = { index = "pytorch-cu130" }
+
+[[tool.uv.index]]
+name = "pytorch-cu130"
+url = "https://download.pytorch.org/whl/cu130"
+explicit = true
 
 [dependency-groups]
 dev = [

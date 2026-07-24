@@ -2,14 +2,14 @@
 
 이 디렉터리는 GPU 서버 담당자와 EC2 담당자가 같은 계약을 기준으로 구현·배포·검증하기 위한
 작업 문서다. 규칙의 정본은 루트 `AGENTS.md`, 공유 계약의 정본은 `docs/CONTRACT.md`, 배포 결정의
-정본은 canola ADR-0015와 ADR-0020이다. 이 문서는 정본을 복제해 바꾸는 곳이 아니라 실제 작업
+정본은 canola ADR-0015, ADR-0020, ADR-0025다. 이 문서는 정본을 복제해 바꾸는 곳이 아니라 실제 작업
 순서와 완료 증거를 모으는 곳이다.
 
 ## 담당자별 시작점
 
 | 담당 | 먼저 읽을 문서 | 소유 범위 |
 |---|---|---|
-| GPU 서버 | [GPU-SERVER-WORKPLAN.md](GPU-SERVER-WORKPLAN.md) | `ai/realtime-agent`, GPU runtime, LiveKit audio 구독, STT, Redis 발행, lifecycle callback 송신 |
+| GPU 서버 | [GPU-SERVER-WORKPLAN.md](GPU-SERVER-WORKPLAN.md) | `ai/realtime-agent`, STT와 BGE-M3 inference runtime, LiveKit audio 구독, Redis 발행, lifecycle callback 송신 |
 | EC2 Python | [EC2-SERVER-WORKPLAN.md](EC2-SERVER-WORKPLAN.md) | `ai-api`, `ai-worker`, contracts, RAG data·queue·cache·배포 기반 |
 | Spring/미디어 연동 | [SERVER-INTEGRATION-CONTRACT.md](SERVER-INTEGRATION-CONTRACT.md) | dispatch·callback·자막 전달과 LiveKit/Egress의 공동 경계 |
 | 공동 | [SERVER-INTEGRATION-CONTRACT.md](SERVER-INTEGRATION-CONTRACT.md) | metadata, callback, Redis Stream, 통합 시나리오와 완료 판정 |
@@ -17,7 +17,9 @@
 
 ## 전체 AI 파일 구조
 
-ADR-0015의 목표 구조는 세 배포 단위다.
+ADR-0015의 제품 구조는 세 서비스다. BGE-M3 GPU runtime은 내부 model-serving 인프라이고,
+`ai-api`·`ai-worker` 쪽 remote adapter가 각자의 embedding port 뒤에서 이를 호출한다. 별도 도메인
+서비스를 추가하는 것은 아니다.
 
 ```text
 ai/
@@ -29,7 +31,8 @@ ai/
 └─ docs/             # 담당자 작업·검증 문서
 ```
 
-현재 제품 코드의 기준은 `ai/realtime-agent/app`이다.
+아래는 `realtime-agent`의 실시간 경계다. `ai-worker`와 `ai-api`는 각 서비스의 `app`을 독립 기준으로
+사용하며 다른 서비스의 package를 import하지 않는다.
 
 ```text
 app/main.py                 조립과 LiveKit AgentServer 등록
@@ -60,8 +63,9 @@ HTTP 응답 같은 완료 증거를 남겨야 한다.
 ## 현재 주의사항
 
 - 이전 `ai/app` PoC와 전용 설정·설명 문서는 M6에서 제거됐다. 과거 이관 근거는 ADR-0015에만
-  남기고 신규 코드는 `ai/realtime-agent`만 기준으로 판단한다.
-- GPU 배포와 테스트는 반드시 `ai/realtime-agent/pyproject.toml`과 그 `uv.lock`을 사용한다.
+  남기고 신규 코드는 `ai/realtime-agent`, `ai-api`, `ai-worker` 각자의 `app`만 기준으로 판단한다.
+- STT 배포와 테스트는 `ai/realtime-agent/pyproject.toml`과 그 `uv.lock`을 사용한다. BGE-M3 runtime은
+  현재 `ai/ai-worker/pyproject.toml`의 CUDA extra로 로컬 검증하며 원격 runtime 배포물은 후속 구현한다.
 - secret, 참가자 token, API key는 문서·로그·Git에 기록하지 않는다.
 
 ## 개발 착수 판단
@@ -78,6 +82,7 @@ Spring 담당 구현이다.
 
 ### 저장소 정리 상태
 
-구형 `ai/app`, `ai/RAG`, 전용 root dependency와 설명 문서는 제거됐다. 현재 제품 실행·테스트와
-`ai/README.md`는 `ai/realtime-agent`만 기준으로 한다. `ai/.env.example`에는 예시 키만 두고 실제
-credential을 넣지 않는다. CP3 RAG는 기존 PoC를 복원하지 않고 `ai-api`와 `ai-worker`로 새로 구현한다.
+구형 `ai/app`, `ai/RAG`, 전용 root dependency와 설명 문서는 제거됐다. 현재 제품 실행·테스트는
+`ai/realtime-agent`, `ai-api`, `ai-worker` 각각의 README와 lockfile을 기준으로 한다.
+`ai/.env.example`에는 예시 키만 두고 실제 credential을 넣지 않는다. CP3 RAG는 기존 PoC를
+복원하지 않고 `ai-api`와 `ai-worker`로 새로 구현한다.

@@ -2,11 +2,15 @@
 
 ## 1. 책임과 비책임
 
-GPU 서버는 `realtime-agent`와 로컬 STT runtime만 실행한다. Spring, LiveKit, Redis, `ai-api`,
-`ai-worker`를 GPU 서버에 띄우지 않는다. GPU agent는 EC2 LiveKit에 outbound 연결하고 EC2 앱
-Redis와 Spring internal endpoint로 결과를 보낸다.
+GPU 서버는 `realtime-agent`와 로컬 STT runtime을 실행하고, CP3에는 BGE-M3 inference runtime을
+추가한다. Spring, LiveKit, Redis, `ai-api`, `ai-worker`는 GPU 서버에 띄우지 않는다. GPU agent는
+EC2 LiveKit에 outbound 연결하고 EC2 앱 Redis와 Spring internal endpoint로 결과를 보낸다.
+BGE runtime은 EC2 Python에 embedding inference만 제공하며 저장소·큐 credential을 갖지 않는다.
+배치 경계의 정본은 ADR-0020과 ADR-0025다.
 
 ## 2. 서버 내부 파이프라인
+
+### 2.1 실시간 STT
 
 ```text
 LiveKit named-agent job
@@ -24,6 +28,20 @@ LiveKit named-agent job
 → provider/audio/callback 종료 및 lease 해제
 ```
 
+### 2.2 BGE-M3 embedding — 목표 구조, 원격 runtime 미구현
+
+```text
+ai-worker 또는 ai-api의 authenticated bounded request
+→ request size·model revision·batch 검증
+→ BGE-M3 CUDA batch inference
+→ 입력 순서를 보존한 1024차원 unit-norm vector 검증
+→ 응답
+```
+
+PPTX 다운로드·파싱·청킹, RabbitMQ ACK/retry/DLQ, pgvector 저장과 callback은 계속 EC2가 담당한다.
+현재는 동일 adapter를 로컬 RTX 4050에서 실행해 CUDA 경로만 검증하고, 원격 transport와 runtime은
+후속 구현한다.
+
 ## 3. 현재 구현 수준
 
 | 항목 | 상태 | 근거/남은 일 |
@@ -33,6 +51,8 @@ LiveKit named-agent job
 | 강사 microphone 선택 및 audio 실패 전파 | 부분 구현 | 단위 테스트 있음. 실제 강사 재접속/track 교체 smoke 필요 |
 | 교체 가능한 STT registry | 부분 구현 | stub/OpenAI/Nemotron 계약 테스트 있음 |
 | Nemotron CUDA 실행 | 부분 구현 | CUDA 전용 dependency 고정. H200 load·전사·VRAM 증거 필요 |
+| BGE-M3 로컬 CUDA adapter | 완료 | RTX 4050, torch 2.13.0+cu130, 17 chunks, peak allocated 2185.1 MiB smoke 통과 |
+| BGE-M3 원격 inference runtime | 미구현 | transport, 인증, timeout, bounded batch/concurrency 구현 필요 |
 | Redis caption publisher | 부분 구현 | async `XADD` 코드·fake 테스트 있음. EC2 Redis 실제 호출 필요 |
 | Redis session lease | 부분 구현 | 코드·단위 테스트 있음. 두 job 경쟁 통합 테스트 필요 |
 | Spring lifecycle callback 송신 | 부분 구현 | HMAC 코드·단위 테스트 있음. EC2 endpoint 왕복 필요 |
@@ -53,6 +73,17 @@ LiveKit named-agent job
 - [ ] `LIVEKIT_*`, `STT_AGENT_NAME`, `REDIS_URL`, callback 설정을 런타임 secret으로 주입한다.
 - [ ] 앱 Redis와 LiveKit 전용 Redis 주소를 혼동하지 않는다.
 - [ ] `uv run ruff check app tests`와 `uv run pytest` 결과를 저장한다.
+
+### BGE runtime 배포물 — 미구현
+
+- [ ] STT 프로세스와 분리된 BGE model-serving package, `pyproject.toml`, `uv.lock`을 만든다.
+- [ ] inference server entrypoint와 graceful shutdown을 구현한다.
+- [ ] `/healthz`는 프로세스 생존, `/readyz`는 CUDA·고정 revision 모델 적재 완료를 판정한다.
+- [ ] EC2 client 전용 인증, 사설 endpoint와 source 제한을 구성한다.
+- [ ] 배포 증거로 revision, CUDA/driver, startup time, health/readiness, peak VRAM을 남긴다.
+
+현재 `ai-worker`의 local adapter가 이 원격 배포물은 아니다. 위 항목이 완료되기 전에는 EC2에서
+`ai-worker` 전체를 GPU 서버로 옮기거나 local adapter를 운영 경계로 간주하지 않는다.
 
 위 명령은 깨끗한 Linux/CI 기준이다. Windows에서 시스템 temp ACL 오류가 있으면
 `uv run pytest --basetemp=.pytest-tmp`를 사용하고 `.pytest-tmp/`는 Git에 포함하지 않는다.
@@ -76,19 +107,32 @@ Spring 요청으로 입력만 먼저 닫고 flush하는 end-to-end 완료는 체
 - [ ] agent 장애가 LiveKit 영상·채팅·녹화를 중단하지 않는지 EC2 담당자와 확인한다.
 - [ ] 로그에 API key, token, callback secret, 원문 audio가 나오지 않는지 확인한다.
 
+### BGE-M3 inference
+
+- [x] 로컬 RTX 4050에서 실제 PPTX 전체 chunk가 CUDA로 처리되고 1024차원 unit norm인지 확인했다.
+- [ ] EC2의 `EmbeddingPort`와 GPU remote adapter 사이 내부 계약을 확정한다.
+- [ ] request body 크기, batch size, 동시성, queue wait와 timeout을 제한한다.
+- [ ] 요청 model revision이 적재 revision과 다르면 명시적으로 거부한다.
+- [ ] `ai-worker`와 `ai-api` 요청 순서가 응답 vector 순서와 동일한지 계약 테스트한다.
+- [ ] GPU 장애 시 active material version을 유지하고 worker retry/DLQ로 수렴하는지 확인한다.
+- [ ] STT와 BGE를 동시에 실행해 peak VRAM, 첫 자막 지연, embedding 처리량을 기록한다.
+- [ ] BGE runtime 로그에 원문 text와 vector가 기록되지 않는지 확인한다.
+
 ## 5. 로깅 규칙
 
 모든 job 로그는 가능하면 구조화된 필드로 다음 값을 포함한다.
 
 ```text
 event, level, session_id, lesson_id, room_name, job_id,
-worker_id, correlation_id, stt_provider, duration_ms, error_code
+worker_id, correlation_id, model_id, model_revision, device,
+batch_size, stt_provider, duration_ms, error_code
 ```
 
 - lifecycle 상태, provider start/finish, Redis publish 실패, lease 상실, cleanup 실패는 이벤트명을 고정한다.
 - 자막 전문은 INFO 로그에 반복 출력하지 않는다. 디버깅 시에도 길이를 제한하고 개인정보를 고려한다.
 - 예외는 terminal 경계에서 stack trace 한 번만 남기고 하위 계층에서 중복 로깅하지 않는다.
-- GPU에는 model id/revision, dtype, device, allocated/reserved/peak VRAM과 첫 delta 지연을 기록한다.
+- GPU에는 model id/revision, dtype, device, batch size, allocated/reserved/peak VRAM과 첫 delta 지연을 기록한다.
+- embedding 원문과 vector 값은 INFO·ERROR 로그에 남기지 않는다.
 
 ## 6. TDD와 완료 증거
 
@@ -99,6 +143,8 @@ worker_id, correlation_id, stt_provider, duration_ms, error_code
 - Redis 변경: field mapping 단위 테스트 + 실제 Redis 통합 테스트
 - callback 변경: raw body HMAC fixture, 상태/오류 제약, timeout/HTTP 오류 테스트
 - orchestration 변경: 정상 상태 순서, lease 상실, abort/cleanup, terminal 상태 테스트
+- embedding 변경: device fail-fast, batch·순서·차원·unit norm 테스트 + 실제 CUDA model smoke
 
 완료 보고에는 commit, `ruff` 결과, pytest 개수, GPU/driver/model revision, dispatch ID, Redis entry ID,
-callback 응답과 관측 로그 시각을 남긴다. 실제 H200 증거가 없으면 “부분 구현”이다.
+callback 응답과 관측 로그 시각을 남긴다. 로컬 RTX 4050 smoke는 CUDA 실행 경로만 증명한다. 실제
+운영 GPU의 STT+BGE 동시 실행 증거가 없으면 공유 GPU 배치는 “부분 구현”이다.
