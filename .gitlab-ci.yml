@@ -13,7 +13,7 @@ build:
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
   script:
-    - POSTGRES_PASSWORD=ci MINIO_ROOT_PASSWORD=ci docker compose -p ci -f docker-compose.prod.yml build backend frontend
+    - POSTGRES_PASSWORD=ci MINIO_ROOT_PASSWORD=ci RABBITMQ_PASSWORD=ci docker compose -p ci -f docker-compose.prod.yml build backend frontend
 
 # master 배포: 호스트의 /etc/liveclass/.env.prod 로 up --build, healthy까지 대기.
 deploy:
