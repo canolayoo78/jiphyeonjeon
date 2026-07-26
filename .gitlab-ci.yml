@@ -48,7 +48,7 @@ deploy-livekit:
     - docker compose -f infra/livekit/docker-compose.yml up -d --build
     - docker compose -f infra/livekit/docker-compose.yml ps
 
-# EC2 dev 인프라 스택(PG 5433·Redis 6380·RabbitMQ 5673/15673) — prod(liveclass)과 별개 프로젝트.
+# EC2 dev 인프라 스택(PG 5433·Redis 4000·RabbitMQ 4001(AMQP)/8990(UI)·MinIO 9090(S3)) — prod(liveclass)과 별개 프로젝트.
 # 로컬 개발자가 붙는 공유 dev 인프라. docker-compose.dev-infra.yml 변경 시 노출 + 수동.
 deploy-dev-infra:
   stage: deploy
