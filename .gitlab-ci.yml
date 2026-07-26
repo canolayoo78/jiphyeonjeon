@@ -2,8 +2,55 @@
 # 단일 호스트라 레지스트리/SSH 없음. docker-compose.prod.yml의 name: liveclass 고정 덕에
 # 러너 빌드 디렉토리와 무관하게 항상 같은 liveclass 스택을 갱신한다.
 stages:
+  - test
   - build
   - deploy
+
+# MR 게이트: 계약 테스트 267개(backend) + 프론트 유닛 테스트를 실제로 돌린다(ADR-0038).
+# shell executor라 러너 호스트에 Java/Node가 있다는 보장이 없으므로 컨테이너 안에서 빌드 도구를 돌린다.
+# backend는 Testcontainers가 컨테이너 안에서 호스트 docker 데몬에 형제 컨테이너(Postgres+pgvector·Redis)를
+# 띄우는 DooD(Docker-outside-of-Docker) 패턴 — 워크스페이스를 호스트와 "같은 경로"로 마운트해야
+# Testcontainers/Ryuk의 바인드 마운트 경로 해석이 호스트 데몬 기준과 일치한다(공식 DooD 가이드).
+# TESTCONTAINERS_HOST_OVERRIDE·RYUK_DISABLED 등은 표준 Linux dockerd에서는 불필요(Docker Desktop/Colima 전용
+# 워크어라운드) — 게이트웨이 IP 자동 감지로 컨테이너→형제 컨테이너 포트 접근이 알아서 된다.
+test-backend:
+  stage: test
+  tags: [ec2-liveclass]
+  resource_group: backend-test        # gradle-cache named volume 동시 접근 직렬화(동시 MR 파이프라인 대비)
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        - backend/**/*
+        - .gitlab-ci.yml
+  script:
+    - >
+      docker run --rm
+      -v "$CI_PROJECT_DIR:$CI_PROJECT_DIR"
+      -w "$CI_PROJECT_DIR/backend"
+      -v /var/run/docker.sock:/var/run/docker.sock
+      -v gradle-cache:/root/.gradle
+      eclipse-temurin:21-jdk
+      ./gradlew test --no-daemon
+
+test-frontend:
+  stage: test
+  tags: [ec2-liveclass]
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        - frontend/**/*
+        - .gitlab-ci.yml
+  script:
+    # node_modules는 named volume(frontend-node-modules)으로 분리 마운트 — 호스트 워크스페이스
+    # 마운트(frontend:/app) 위에 npm ci가 그대로 설치하면 호스트 frontend/node_modules가 컨테이너
+    # 아키텍처(musl/alpine)로 오염되거나, 이전 실행 잔존물이 재사용돼 lockfile과 어긋날 수 있다.
+    - >
+      docker run --rm
+      -v "$CI_PROJECT_DIR/frontend:/app"
+      -v frontend-node-modules:/app/node_modules
+      -w /app
+      node:22-alpine
+      sh -c "npm ci && npx vitest run"
 
 # MR 게이트: prod 이미지가 빌드되는지 검증(배포 안 함). 실제 시크릿 불필요 → 더미로 보간만 충족,
 # -p ci 로 prod 이미지(liveclass-*)와 격리한다.
