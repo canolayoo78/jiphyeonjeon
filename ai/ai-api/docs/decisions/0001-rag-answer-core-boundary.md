@@ -19,7 +19,7 @@ master에 그대로 옮기면 외부 adapter 실패와 요청/SSE 계약 실패�
 4. 충분한 근거가 없으면 model을 호출하지 않는다. 시작된 stream은 정상 상황에서 terminal event 하나로 끝낸다.
 5. HTTP adapter는 내부 인증 protocol만 의존한다. 실제 검증기가 없으면 `503`으로 닫고 임시 고정 secret을
    production 설정에 추가하지 않는다.
-6. 후보 wire shape는 서비스 로컬 `CONTRACT.md`와 계약 테스트로 고정하되 Java 공유 계약이라고 부르지 않는다.
+6. 후보 wire shape는 루트 `docs/ai-rag-api.md`와 계약 테스트로 고정하되 Java 공유 계약이라고 부르지 않는다.
 
 ## 결과
 
@@ -32,4 +32,4 @@ master에 그대로 옮기면 외부 adapter 실패와 요청/SSE 계약 실패�
 ## Java 채택 gate
 
 Spring 담당자와 단명 토큰 claim, 외부 proxy request/event, session clock을 합의한 뒤 공유
-`docs/CONTRACT.md`, Java 계약 테스트와 이 후보 계약을 같은 common MR에서 갱신한다.
+`docs/CONTRACT.md`, `docs/ai-rag-api.md`와 Java 계약 테스트를 같은 common MR에서 갱신한다.

@@ -42,7 +42,7 @@ BGE는 `MockTransport`로 HTTP 계약을 확인한다. 실제 GPU BGE, GMS와 Sp
 
 ## 경계와 불변식
 
-- RAG 계약은 [`../CONTRACT.md`](../CONTRACT.md)의 AI-side 후보만 검증한다.
+- Spring↔AI RAG wire 계약은 단일 정본 [`docs/ai-rag-api.md`](../../../docs/ai-rag-api.md)를 기준으로 검증한다.
 - Java가 채택할 때 공유 `docs/CONTRACT.md`와 Spring 계약 테스트를 같은 common MR에서 갱신한다.
 - Redis/PostgreSQL 부재를 skip으로 숨기지 않고 시작 안내와 함께 실패시킨다.
 

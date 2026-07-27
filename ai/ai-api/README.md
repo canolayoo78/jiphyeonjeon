@@ -18,9 +18,10 @@ uv run --frozen python -m app.main
 
 실행 entrypoint는 Redis caption consumer, pgvector/BGE context와 GMS client를 application lifespan에
 연결한다. 실행에는 `AI_API_DATABASE_URL`, `AI_API_BGE_BASE_URL`, `AI_API_BGE_TOKEN`,
-`AI_API_GMS_API_KEY`가 필요하다. Spring 단명 JWT 검증기는 아직 합의되지 않았으므로 endpoint는 계속
-fail-closed `503`이다. 이 서비스를 브라우저에 직접 노출하지 않으며 Java 채택 전 후보 계약은
-[`CONTRACT.md`](CONTRACT.md)를 따른다.
+`AI_API_GMS_API_KEY`가 필요하다. Spring JWT 검증기는 아직 배선되지 않아 endpoint는 계속 fail-closed
+`503`이다. 이 서비스를 브라우저에 직접 노출하지 않으며 Spring↔AI HTTP/SSE 후보 계약의 단일 정본은
+[`docs/ai-rag-api.md`](../../docs/ai-rag-api.md)를 따른다. [`CONTRACT.md`](CONTRACT.md)는 이 정본과 Python
+내부 runtime 문서로 안내하는 포인터다.
 
 로컬 검증은 기본 compose의 PostgreSQL·Redis를 사용한다. PostgreSQL 테스트는 실행마다 별도 `*_test` DB와
 role을 만들고 제거하며, Redis 테스트는 DB 15의 무작위 key만 사용한다. 둘 다 skip하지 않는다.
