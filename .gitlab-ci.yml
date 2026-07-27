@@ -11,8 +11,10 @@ stages:
 # backend는 Testcontainers가 컨테이너 안에서 호스트 docker 데몬에 형제 컨테이너(Postgres+pgvector·Redis)를
 # 띄우는 DooD(Docker-outside-of-Docker) 패턴 — 워크스페이스를 호스트와 "같은 경로"로 마운트해야
 # Testcontainers/Ryuk의 바인드 마운트 경로 해석이 호스트 데몬 기준과 일치한다(공식 DooD 가이드).
-# TESTCONTAINERS_HOST_OVERRIDE·RYUK_DISABLED 등은 표준 Linux dockerd에서는 불필요(Docker Desktop/Colima 전용
-# 워크어라운드) — 게이트웨이 IP 자동 감지로 컨테이너→형제 컨테이너 포트 접근이 알아서 된다.
+# 형제 컨테이너의 포트는 "호스트"에 게시되므로, 테스트 JVM(이 컨테이너)이 localhost로 닿으려면
+# --network host 가 필요하다. 없으면 Ryuk 연결부터 실패해 static 초기화가 터지고 모든 @SpringBootTest가
+# 연쇄 실패한다(NoClassDefFoundError). 또한 컨테이너가 root로 남기는 build 산출물은 after_script로 지운다
+# (안 지우면 공유 셸러너 작업트리에 root 소유 파일이 남아 다음 잡의 git clean이 Permission denied로 실패).
 test-backend:
   stage: test
   tags: [ec2-liveclass]
@@ -25,12 +27,18 @@ test-backend:
   script:
     - >
       docker run --rm
+      --network host
       -v "$CI_PROJECT_DIR:$CI_PROJECT_DIR"
       -w "$CI_PROJECT_DIR/backend"
       -v /var/run/docker.sock:/var/run/docker.sock
       -v gradle-cache:/root/.gradle
       eclipse-temurin:21-jdk
       ./gradlew test --no-daemon
+  after_script:
+    # 컨테이너가 root로 남긴 산출물 제거(공유 작업트리 오염 방지). 실패해도 잡 결과에 영향 없게 || true.
+    - >
+      docker run --rm -v "$CI_PROJECT_DIR:$CI_PROJECT_DIR" -w "$CI_PROJECT_DIR"
+      eclipse-temurin:21-jdk rm -rf backend/build backend/.gradle || true
 
 test-frontend:
   stage: test
