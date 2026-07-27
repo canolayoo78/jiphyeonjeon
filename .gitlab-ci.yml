@@ -52,13 +52,17 @@ test-frontend:
     # node_modules는 named volume(frontend-node-modules)으로 분리 마운트 — 호스트 워크스페이스
     # 마운트(frontend:/app) 위에 npm ci가 그대로 설치하면 호스트 frontend/node_modules가 컨테이너
     # 아키텍처(musl/alpine)로 오염되거나, 이전 실행 잔존물이 재사용돼 lockfile과 어긋날 수 있다.
+    # TZ=Asia/Seoul: 시각 포맷 테스트가 앱/EC2와 같은 KST를 전제로 한다(Intl.DateTimeFormat의
+    # 기본 timeZone = 런타임 TZ). 지정 안 하면 컨테이너 기본 UTC라 "오후 7:00" 같은 단언이 어긋난다.
+    # tzdata는 alpine에 zoneinfo가 없어 libc 경로까지 확실히 하려고 설치(ICU만으로도 Intl은 되지만 방어).
     - >
       docker run --rm
+      -e TZ=Asia/Seoul
       -v "$CI_PROJECT_DIR/frontend:/app"
       -v frontend-node-modules:/app/node_modules
       -w /app
       node:22-alpine
-      sh -c "npm ci && npx vitest run"
+      sh -c "apk add --no-cache tzdata && npm ci && npx vitest run"
 
 # MR 게이트: prod 이미지가 빌드되는지 검증(배포 안 함). 실제 시크릿 불필요 → 더미로 보간만 충족,
 # -p ci 로 prod 이미지(liveclass-*)와 격리한다.
