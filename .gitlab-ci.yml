@@ -150,6 +150,33 @@ test-realtime-agent:
       uv run --frozen ruff format --check app tests scripts &&
       uv build --out-dir /tmp/dist"
 
+# MR 게이트: bge-runtime은 CUDA/model 없이 API·설정·터널과 wheel build를 검증한다.
+# 실제 CUDA dependency와 pinned model warmup은 GPU host에서 별도로 검증한다.
+test-bge-runtime:
+  stage: test
+  tags: [ec2-liveclass]
+  resource_group: bge-runtime-test
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        - ai/bge-runtime/**/*
+        - .gitlab-ci.yml
+  script:
+    - >
+      docker run --rm
+      -e UV_CACHE_DIR=/root/.cache/uv
+      -e UV_LINK_MODE=copy
+      -e RUFF_CACHE_DIR=/tmp/ruff-cache
+      -v "$CI_PROJECT_DIR/ai/bge-runtime:/src:ro"
+      -v bge-runtime-uv-cache:/root/.cache/uv
+      -w /app
+      ghcr.io/astral-sh/uv:python3.12-bookworm-slim
+      sh -c "cp -a /src/. /app/ && uv sync --frozen --group dev &&
+      uv run --frozen pytest -q -p no:cacheprovider &&
+      uv run --frozen ruff check app tests scripts &&
+      uv run --frozen ruff format --check app tests scripts &&
+      uv build --out-dir /tmp/dist"
+
 # MR 게이트: prod 이미지가 빌드되는지 검증(배포 안 함). 실제 시크릿 불필요 → 더미로 보간만 충족,
 # -p ci 로 prod 이미지(liveclass-*)와 격리한다.
 build:
