@@ -5,6 +5,7 @@ stages:
   - test
   - build
   - deploy
+  - deploy-gpu
 
 # MR 게이트: 계약 테스트 267개(backend) + 프론트 유닛 테스트를 실제로 돌린다(ADR-0038).
 # shell executor라 러너 호스트에 Java/Node가 있다는 보장이 없으므로 컨테이너 안에서 빌드 도구를 돌린다.
@@ -64,6 +65,33 @@ test-frontend:
       node:22-alpine
       sh -c "apk add --no-cache tzdata && npm ci && npx vitest run"
 
+# MR 게이트: realtime-agent는 CPU 환경에서 unit test·lint·wheel build를 검증한다.
+# Nemotron CUDA extra는 GPU 배포 job이 frozen lock으로 설치하고 CUDA smoke를 수행한다.
+test-realtime-agent:
+  stage: test
+  tags: [ec2-liveclass]
+  resource_group: realtime-agent-test
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        - ai/realtime-agent/**/*
+        - .gitlab-ci.yml
+  script:
+    - >
+      docker run --rm
+      -e UV_CACHE_DIR=/root/.cache/uv
+      -e RUFF_CACHE_DIR=/tmp/ruff-cache
+      -v "$CI_PROJECT_DIR/ai/realtime-agent:/app:ro"
+      -v realtime-agent-venv:/app/.venv
+      -v realtime-agent-uv-cache:/root/.cache/uv
+      -w /app
+      ghcr.io/astral-sh/uv:python3.12-bookworm-slim
+      sh -c "uv sync --frozen --group dev &&
+      uv run --frozen pytest -q -p no:cacheprovider &&
+      uv run --frozen ruff check app tests scripts &&
+      uv run --frozen ruff format --check app tests scripts &&
+      uv build --out-dir /tmp/dist"
+
 # MR 게이트: prod 이미지가 빌드되는지 검증(배포 안 함). 실제 시크릿 불필요 → 더미로 보간만 충족,
 # -p ci 로 prod 이미지(liveclass-*)와 격리한다.
 build:
@@ -98,6 +126,7 @@ deploy-livekit:
     name: production-livekit
     url: https://i15a703.p.ssafy.io:7443
   rules:
+    - if: '$CI_COMMIT_BRANCH == "master" && $DEPLOY_ALL == "1"'
     - if: '$CI_COMMIT_BRANCH == "master"'
       changes:
         - infra/livekit/**/*
@@ -106,6 +135,29 @@ deploy-livekit:
   script:
     - docker compose -f infra/livekit/docker-compose.yml up -d --build
     - docker compose -f infra/livekit/docker-compose.yml ps
+
+# GPU realtime-agent 배포 — GPU 서버의 project runner(tag: gpu-realtime)가 호스트에서 실행한다.
+# DEPLOY_ALL=1이면 EC2 앱·LiveKit 배포가 모두 성공한 뒤 실행하고, 평상시에는 agent 변경 때만 실행한다.
+deploy-realtime-agent:
+  stage: deploy-gpu
+  tags: [gpu-realtime]
+  resource_group: realtime-agent-gpu
+  environment:
+    name: production-realtime-agent
+  needs:
+    - job: deploy
+      artifacts: false
+    - job: deploy-livekit
+      optional: true
+      artifacts: false
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "master" && $GPU_DEPLOY_ENABLED == "1" && $DEPLOY_ALL == "1"'
+    - if: '$CI_COMMIT_BRANCH == "master" && $GPU_DEPLOY_ENABLED == "1"'
+      changes:
+        - ai/realtime-agent/**/*
+        - .gitlab-ci.yml
+  script:
+    - sudo -n /usr/local/sbin/liveclass-realtime-agent-deploy "$CI_PROJECT_DIR/ai/realtime-agent" "$CI_COMMIT_SHA"
 
 # EC2 dev 인프라 스택(PG 5433·Redis 4000·RabbitMQ 4001(AMQP)/8990(UI)·MinIO 9090(S3)) — prod(liveclass)과 별개 프로젝트.
 # 로컬 개발자가 붙는 공유 dev 인프라. docker-compose.dev-infra.yml 변경 시 노출 + 수동.
