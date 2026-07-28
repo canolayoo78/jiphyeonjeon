@@ -156,7 +156,10 @@ deploy-realtime-agent:
         - ai/realtime-agent/**/*
         - .gitlab-ci.yml
   script:
-    - "$CI_PROJECT_DIR/ai/realtime-agent/deploy/bin/liveclass-realtime-agent-deploy" "$CI_PROJECT_DIR/ai/realtime-agent" "$CI_COMMIT_SHA"
+    - >
+      "$CI_PROJECT_DIR/ai/realtime-agent/deploy/bin/liveclass-realtime-agent-deploy"
+      "$CI_PROJECT_DIR/ai/realtime-agent"
+      "$CI_COMMIT_SHA"
 
 # EC2 dev 인프라 스택(PG 5433·Redis 4000·RabbitMQ 4001(AMQP)/8990(UI)·MinIO 9090(S3)) — prod(liveclass)과 별개 프로젝트.
 # 로컬 개발자가 붙는 공유 dev 인프라. docker-compose.dev-infra.yml 변경 시 노출 + 수동.
