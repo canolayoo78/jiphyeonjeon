@@ -135,7 +135,7 @@ deploy-livekit:
     - docker compose -f infra/livekit/docker-compose.yml up -d --build
     - docker compose -f infra/livekit/docker-compose.yml ps
 
-# GPU realtime-agent 배포 — GPU 서버의 project runner(tag: gpu-realtime)가 호스트에서 실행한다.
+# GPU realtime-agent 배포 — GPU 서버의 사용자 모드 project runner가 root 권한 없이 실행한다.
 # DEPLOY_ALL=1이면 EC2 앱·LiveKit 배포가 모두 성공한 뒤 실행하고, 평상시에는 agent 변경 때만 실행한다.
 deploy-realtime-agent:
   stage: deploy-gpu
@@ -156,7 +156,7 @@ deploy-realtime-agent:
         - ai/realtime-agent/**/*
         - .gitlab-ci.yml
   script:
-    - sudo -n /usr/local/sbin/liveclass-realtime-agent-deploy "$CI_PROJECT_DIR/ai/realtime-agent" "$CI_COMMIT_SHA"
+    - "$CI_PROJECT_DIR/ai/realtime-agent/deploy/bin/liveclass-realtime-agent-deploy" "$CI_PROJECT_DIR/ai/realtime-agent" "$CI_COMMIT_SHA"
 
 # EC2 dev 인프라 스택(PG 5433·Redis 4000·RabbitMQ 4001(AMQP)/8990(UI)·MinIO 9090(S3)) — prod(liveclass)과 별개 프로젝트.
 # 로컬 개발자가 붙는 공유 dev 인프라. docker-compose.dev-infra.yml 변경 시 노출 + 수동.
