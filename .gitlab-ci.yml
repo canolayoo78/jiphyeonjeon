@@ -81,12 +81,11 @@ test-realtime-agent:
       docker run --rm
       -e UV_CACHE_DIR=/root/.cache/uv
       -e RUFF_CACHE_DIR=/tmp/ruff-cache
-      -v "$CI_PROJECT_DIR/ai/realtime-agent:/app:ro"
-      -v realtime-agent-venv:/app/.venv
+      -v "$CI_PROJECT_DIR/ai/realtime-agent:/src:ro"
       -v realtime-agent-uv-cache:/root/.cache/uv
       -w /app
       ghcr.io/astral-sh/uv:python3.12-bookworm-slim
-      sh -c "uv sync --frozen --group dev &&
+      sh -c "cp -a /src/. /app/ && uv sync --frozen --group dev &&
       uv run --frozen pytest -q -p no:cacheprovider &&
       uv run --frozen ruff check app tests scripts &&
       uv run --frozen ruff format --check app tests scripts &&
