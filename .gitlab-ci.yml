@@ -285,3 +285,18 @@ deploy-dev-infra:
   script:
     - docker compose -f docker-compose.dev-infra.yml --env-file /etc/liveclass/.env.dev up -d --wait --wait-timeout 180
     - docker compose -f docker-compose.dev-infra.yml --env-file /etc/liveclass/.env.dev ps
+
+# GPU 리버스터널 내부 프록시(host-net nginx). infra/nginx/gpu-proxy.conf·compose 변경 시 수동.
+deploy-gpu-proxy:
+  stage: deploy
+  tags: [ec2-liveclass]
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "master"'
+      changes:
+        - docker-compose.gpu-proxy.yml
+        - infra/nginx/gpu-proxy.conf
+      when: manual
+      allow_failure: true
+  script:
+    - docker compose -f docker-compose.gpu-proxy.yml up -d
+    - docker compose -f docker-compose.gpu-proxy.yml ps
