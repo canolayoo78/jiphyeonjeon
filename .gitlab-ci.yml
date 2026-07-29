@@ -226,7 +226,7 @@ deploy-livekit:
 deploy-realtime-agent:
   stage: deploy-gpu
   tags: [gpu-realtime]
-  resource_group: realtime-agent-gpu
+  resource_group: gpu0-production
   environment:
     name: production-realtime-agent
   needs:
@@ -245,6 +245,29 @@ deploy-realtime-agent:
     - >
       "$CI_PROJECT_DIR/ai/realtime-agent/deploy/bin/liveclass-realtime-agent-deploy"
       "$CI_PROJECT_DIR/ai/realtime-agent"
+      "$CI_COMMIT_SHA"
+
+# GPU BGE 배포 — realtime-agent와 같은 rootless Runner/GPU0를 공유한다.
+# EC2 application 배포가 성공한 뒤 release를 교체하고 local readiness와 tunnel process를 확인한다.
+deploy-bge-runtime:
+  stage: deploy-gpu
+  tags: [gpu-realtime]
+  resource_group: gpu0-production
+  environment:
+    name: production-bge-runtime
+  needs:
+    - job: deploy
+      artifacts: false
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "master" && $GPU_DEPLOY_ENABLED == "1" && $DEPLOY_ALL == "1"'
+    - if: '$CI_COMMIT_BRANCH == "master" && $GPU_DEPLOY_ENABLED == "1"'
+      changes:
+        - ai/bge-runtime/**/*
+        - .gitlab-ci.yml
+  script:
+    - >
+      "$CI_PROJECT_DIR/ai/bge-runtime/deploy/bin/liveclass-bge-runtime-deploy"
+      "$CI_PROJECT_DIR/ai/bge-runtime"
       "$CI_COMMIT_SHA"
 
 # EC2 dev 인프라 스택(PG 5433·Redis 4000·RabbitMQ 4001(AMQP)/8990(UI)·MinIO 9090(S3)) — prod(liveclass)과 별개 프로젝트.
