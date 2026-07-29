@@ -313,5 +313,5 @@ deploy-ai:
         - docker-compose.ai-prod.yml
         - ai/**/*                # ← AI 코드·Dockerfile 경로. 실제 위치 다르면 이 줄만 수정.
   script:
-    - docker compose -f docker-compose.ai-prod.yml --env-file /etc/liveclass/.env.ai up -d --build --wait --wait-timeout 240
-    - docker compose -f docker-compose.ai-prod.yml --env-file /etc/liveclass/.env.ai ps
+    - docker compose -f docker-compose.ai-prod.yml --env-file /etc/liveclass/.env.prod --env-file /etc/liveclass/.env.ai up -d --build --wait --wait-timeout 240
+    - docker compose -f docker-compose.ai-prod.yml --env-file /etc/liveclass/.env.prod --env-file /etc/liveclass/.env.ai ps
