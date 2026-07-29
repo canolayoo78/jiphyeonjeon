@@ -315,3 +315,21 @@ deploy-ai:
   script:
     - docker compose -f docker-compose.ai-prod.yml --env-file /etc/liveclass/.env.prod --env-file /etc/liveclass/.env.ai up -d --build --wait --wait-timeout 240
     - docker compose -f docker-compose.ai-prod.yml --env-file /etc/liveclass/.env.prod --env-file /etc/liveclass/.env.ai ps
+
+# AI dev 스택 배포 (EC2, 제자리 빌드) — deploy-ai(prod)의 대칭 dev 판. dev-infra(liveclass-dev_default)에 붙는다.
+# dev 배포는 사람이 타이밍을 제어(when:manual). resource_group 분리(ai-dev)로 prod 배포와 직렬화하지 않는다.
+# 전제: /etc/liveclass/.env.dev(인프라 시크릿) + /etc/liveclass/.env.ai-dev(AI 시크릿), dev-infra 스택 가동 중.
+deploy-ai-dev:
+  stage: deploy
+  tags: [ec2-liveclass]
+  resource_group: ai-dev
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "master"'
+      changes:
+        - docker-compose.ai-dev.yml
+        - ai/**/*                # ← AI 코드·Dockerfile 경로. 실제 위치 다르면 이 줄만 수정.
+      when: manual
+      allow_failure: true        # 수동 미실행이 파이프라인을 막지 않게
+  script:
+    - docker compose -f docker-compose.ai-dev.yml --env-file /etc/liveclass/.env.dev --env-file /etc/liveclass/.env.ai-dev up -d --build --wait --wait-timeout 240
+    - docker compose -f docker-compose.ai-dev.yml --env-file /etc/liveclass/.env.dev --env-file /etc/liveclass/.env.ai-dev ps
