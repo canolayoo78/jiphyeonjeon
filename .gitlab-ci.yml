@@ -300,3 +300,18 @@ deploy-gpu-proxy:
   script:
     - docker compose -f docker-compose.gpu-proxy.yml up -d
     - docker compose -f docker-compose.gpu-proxy.yml ps
+
+# AI 스택 자동 배포 (EC2, 제자리 빌드). master에 AI 파일 변경 시 자동 실행(수동 아님).
+# 전제: /etc/liveclass/.env.ai(시크릿), 레포에 AI Dockerfile·코드, 공유 네트워크 연결.
+deploy-ai:
+  stage: deploy
+  tags: [ec2-liveclass]
+  resource_group: ai
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "master"'
+      changes:
+        - docker-compose.ai-prod.yml
+        - ai/**/*                # ← AI 코드·Dockerfile 경로. 실제 위치 다르면 이 줄만 수정.
+  script:
+    - docker compose -f docker-compose.ai-prod.yml --env-file /etc/liveclass/.env.ai up -d --build --wait --wait-timeout 240
+    - docker compose -f docker-compose.ai-prod.yml --env-file /etc/liveclass/.env.ai ps
