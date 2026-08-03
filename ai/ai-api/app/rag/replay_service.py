@@ -93,12 +93,14 @@ class ReplayAnswerService:
 
             sources = _unique_sources_v2(result.evidence)
             deltas = self._model.stream_answer(request, result.evidence)
+            collected_text: list[str] = []
             try:
                 try:
                     async with asyncio.timeout(self._model_timeout_seconds):
                         async for text in deltas:
                             if text == "":
                                 continue
+                            collected_text.append(text)
                             yield AnswerDelta(
                                 data=AnswerDeltaData(requestId=request.requestId, text=text)
                             )
@@ -106,6 +108,10 @@ class ReplayAnswerService:
                     raise RagStreamFailure(code="MODEL_TIMEOUT") from error
             finally:
                 await _close_iterator(deltas)
+
+            full_text = "".join(collected_text).strip()
+            if "수업과 관련된 질문을 해주세요" in full_text:
+                sources = []
 
             yield AnswerDoneV2(data=AnswerDoneDataV2(requestId=request.requestId, sources=sources))
         except asyncio.CancelledError:

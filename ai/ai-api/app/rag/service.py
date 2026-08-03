@@ -107,12 +107,14 @@ class RagAnswerService:
             else:
                 deltas = self._model.stream_answer(request, result.evidence)
 
+            collected_text: list[str] = []
             try:
                 try:
                     async with asyncio.timeout(self._model_timeout_seconds):
                         async for text in deltas:
                             if text == "":
                                 continue
+                            collected_text.append(text)
                             yield AnswerDelta(
                                 data=AnswerDeltaData(requestId=request.requestId, text=text)
                             )
@@ -123,6 +125,10 @@ class RagAnswerService:
 
             if capture is not None and memory_key is not None and capture.value is not None:
                 await self._safe_save_response_id(request, memory_key, capture.value)
+
+            full_text = "".join(collected_text).strip()
+            if "수업과 관련된 질문을 해주세요" in full_text:
+                sources = []
 
             yield AnswerDone(data=AnswerDoneData(requestId=request.requestId, sources=sources))
         except asyncio.CancelledError:

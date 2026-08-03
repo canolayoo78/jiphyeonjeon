@@ -296,3 +296,30 @@ def test_internal_endpoint_accepts_real_hmac_signed_request() -> None:
         )
 
     assert response.status_code == 200
+
+
+def test_internal_endpoint_clears_sources_on_rejection_response() -> None:
+    msg = "수업과 관련된 질문을 해주세요."
+
+    class RejectionModel:
+        def stream_answer(
+            self,
+            request: RagAnswerRequest,
+            evidence: Sequence[RetrievedEvidence],
+            *,
+            previous_response_id: str | None = None,
+            response_id_capture: object | None = None,
+        ) -> AsyncIterator[str]:
+            async def generate() -> AsyncIterator[str]:
+                yield msg
+
+            return generate()
+
+    with TestClient(_app(Retriever(), RejectionModel())) as client:
+        response = client.post(PATH, json=_payload(), headers=_headers())
+
+    assert response.status_code == 200
+    assert _events(response.text) == [
+        ("answer.delta", {"requestId": "request-1", "text": msg}),
+        ("answer.done", {"requestId": "request-1", "sources": []}),
+    ]
