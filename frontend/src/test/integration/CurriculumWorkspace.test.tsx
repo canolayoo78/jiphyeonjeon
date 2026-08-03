@@ -431,7 +431,7 @@ describe('커리큘럼 작업 화면', () => {
     await renderAsInstructor('/instructor/curriculums')
     const operatingHeading = await screen.findByRole('heading', { name: '운영 중인 커리큘럼' })
     const operatingPanel = operatingHeading.closest('section')
-    const sidebar = screen.getByRole('complementary', { name: '작업 메뉴' })
+    const sidebar = screen.getByRole('complementary', { name: '워크스페이스 정보' })
 
     expect(operatingPanel).not.toBeNull()
     expect(within(sidebar).queryByRole('link', { name: '커리큘럼 만들기' })).not.toBeInTheDocument()

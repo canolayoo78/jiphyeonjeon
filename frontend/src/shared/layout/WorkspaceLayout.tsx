@@ -1,6 +1,5 @@
-import { matchPath, NavLink, Outlet, useLocation } from 'react-router-dom'
+import { matchPath, Outlet, useLocation } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { instructorPaths, studentPaths } from '@/app/router/paths'
 import { useAuth } from '@/features/auth/AuthContext'
 import CurriculumLessonNavigation from '@/features/lesson/CurriculumLessonNavigation'
 import { getLiveSession } from '@/features/live-session/liveSessionService'
@@ -57,9 +56,6 @@ function getInstructorLessonContext(pathname: string): LessonNavigationContext |
 export default function WorkspaceLayout() {
   const { user } = useAuth()
   const { pathname } = useLocation()
-  const isInstructor = user?.role === 'INSTRUCTOR'
-  const curriculumPath = isInstructor ? instructorPaths.curriculums : studentPaths.curriculums
-  const profilePath = isInstructor ? instructorPaths.profile : studentPaths.profile
   const lessonContext = user?.role === 'STUDENT'
     ? getStudentLessonContext(pathname)
     : user?.role === 'INSTRUCTOR'
@@ -91,17 +87,17 @@ export default function WorkspaceLayout() {
             activeLessonId={resolvedLessonContext.lessonId}
             role={user.role}
           />
-        ) : <aside className="workspace-sidebar" aria-label="작업 메뉴">
+        ) : /*
+          이동 메뉴는 전역 헤더가 맡는다 — 여기 있던 "내 커리큘럼"·"내 프로필" 링크는 헤더에도
+          같은 목적지로 있어서 중복이었다. 남는 것은 워크스페이스 표시와 내 정보뿐이라
+          landmark 이름도 "작업 메뉴"에서 바꾼다(메뉴가 없는데 메뉴라고 읽어 주면 안 된다).
+        */
+        <aside className="workspace-sidebar" aria-label="워크스페이스 정보">
           <div className="workspace-sidebar__masthead" aria-hidden="true">
             <span>MY</span>
             <strong>CURATION</strong>
           </div>
           <div className="workspace-user">{user && <ProfileAvatar displayName={user.displayName} imageUrl={user.profileImageUrl} decorative />}<div><strong>{user?.displayName}</strong><small>{user?.role === 'INSTRUCTOR' ? '강사 워크스페이스' : '학생 워크스페이스'}</small></div></div>
-          <nav>
-            <span className="workspace-sidebar__nav-label" aria-hidden="true">ARCHIVE</span>
-            <NavLink to={curriculumPath}>내 커리큘럼</NavLink>
-            <NavLink to={profilePath}>내 프로필</NavLink>
-          </nav>
           <div className="workspace-sidebar__tip"><strong>LiveClass AI</strong><p>라이브 준비부터 다시보기 학습까지 한 흐름으로 관리하세요.</p></div>
         </aside>}
         <main className="workspace-content" id="workspace-content" tabIndex={-1}><Outlet /></main>
