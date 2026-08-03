@@ -7,7 +7,7 @@ import { useAuth } from '@/features/auth/AuthContext'
 import { getLesson } from '@/features/lesson/lessonService'
 import CaptionDock from '@/features/live-session/CaptionDock'
 import LearningSidebar from '@/features/live-session/LearningSidebar'
-import { getLiveLearningPreview, type LearningPanel } from '@/features/live-session/liveLearningPreview'
+import type { LearningPanel } from '@/features/live-session/liveLearningView'
 import WatchHeatmapStrip from '@/features/live-session/WatchHeatmapStrip'
 import { attachGlossary } from '@/features/live-session/glossaryView'
 import { useWatchTracking } from '@/features/live-session/useWatchTracking'
@@ -35,7 +35,6 @@ import { useToast } from '@/shared/ui/Toast'
 import PageState from '@/shared/ui/PageState'
 import { StatusBadge } from '@/shared/ui/WorkspaceUi'
 
-const { summaryBlocks } = getLiveLearningPreview()
 const reviewDraft = 'SecurityContext는 인증이 완료된 현재 요청의 인증 주체를 보관합니다.'
 const PlaybackPlayer = lazy(() => import('@/features/live-session/PlaybackPlayer'))
 
@@ -215,11 +214,8 @@ export default function ReplayLessonPage() {
         <LearningSidebar
           panel={panel}
           onPanelChange={setPanel}
-          currentSessionMs={positionMs}
-          onSeek={setPositionMs}
           selectedTermId={selectedTermId}
           onSelectedTermChange={setSelectedTermId}
-          summaryBlocks={summaryBlocks}
           lectureNote={noteQuery.data ?? null}
           glossaryTerms={glossary.terms}
           messages={messages}

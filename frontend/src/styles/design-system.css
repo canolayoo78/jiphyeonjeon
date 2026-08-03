@@ -1347,7 +1347,6 @@ body {
 .replay-controls,
 .evidence-card,
 .ai-answer,
-.summary-block-list > article,
 .glossary-list > button,
 .quiz-panel > label { border-color: #333; background: #171717; box-shadow: none; }
 .caption-dock > header,
@@ -1358,7 +1357,7 @@ body {
 .caption-dock > header strong,
 .media-side strong,
 .learning-panel-heading strong,
-.summary-block-list h3,
+.lecture-note-markdown h2,
 .glossary-list button strong,
 .glossary-detail header strong,
 .ai-empty h3,
@@ -1366,7 +1365,6 @@ body {
 .ai-answer strong { color: #f5f5f2; }
 .caption-dock > header span,
 .learning-panel-heading small,
-.summary-block-list article > header small,
 .glossary-list button small,
 .media-side small { color: #8c8c87; }
 .caption-dock__sentences article.is-current { background: #292929; }
@@ -1421,13 +1419,12 @@ body {
 .glossary-search input,
 .panel-search input,
 .review-editor textarea { border-color: #3b3b3b; background: #111; color: #eee; box-shadow: none; }
-.summary-block-list > article.is-current { border-color: #777; background: #222; box-shadow: inset 2px 0 #fff; }
-.summary-block-list section > strong { color: #bcbcb7; }
-.summary-block-list section p,
-.summary-block-list section li { color: #c7c7c2; }
-.summary-concept { background: #111; }
-.summary-concept b { color: #eee; }
-.summary-emphasis { border-color: var(--seal); background: #282322; }
+.lecture-note-markdown h2 { border-color: #333; }
+.lecture-note-markdown p { color: #c7c7c2; }
+.lecture-note-markdown h3 { background: #292929; color: #bcbcb7; }
+.lecture-note-markdown li { border-color: #555; background: #222; color: #d2d2cd; }
+.lecture-note-markdown li strong { color: #f0f0ec; }
+.lecture-note-markdown code { background: #303030; color: #e2e2dd; }
 .summary-generating { border-color: #444; }
 .glossary-list > button { color: #eee; }
 .glossary-list > button.is-active { border-color: #777; background: #252525; }

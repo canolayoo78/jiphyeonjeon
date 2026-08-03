@@ -1,4 +1,4 @@
-import type { GlossaryTermView } from './liveLearningPreview'
+import type { GlossaryTermView } from './liveLearningView'
 import { findGlossaryTerms } from './glossaryMatch'
 import type { CaptionView, GlossaryTerm } from './liveSessionService.interface'
 

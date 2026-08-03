@@ -1,4 +1,7 @@
+import Markdown from 'react-markdown'
 import type { LectureNoteView } from './liveSessionService.interface'
+
+const ALLOWED_NOTE_ELEMENTS = ['h2', 'h3', 'p', 'ul', 'li', 'strong', 'code']
 
 /**
  * AI가 자막에서 만든 주제별 강의 노트(CONTRACT §3-4a).
@@ -18,6 +21,7 @@ interface Props {
 
 export default function LectureNotePanel({ note, live, panelProps }: Props) {
   const topics = note?.topics ?? []
+  const markdown = note?.markdown.trim() ?? ''
 
   return (
     <div className="side-panel-content summary-panel" {...panelProps}>
@@ -29,7 +33,7 @@ export default function LectureNotePanel({ note, live, panelProps }: Props) {
         <span>{topics.length}개 주제</span>
       </header>
 
-      {topics.length === 0
+      {markdown.length === 0
         ? (
           <p className="summary-empty">
             {live
@@ -38,13 +42,14 @@ export default function LectureNotePanel({ note, live, panelProps }: Props) {
           </p>
         )
         : (
-          <div className="summary-block-list">
-            {topics.map((topic, index) => (
-              <article key={topic.topicId ?? `${topic.title}-${index}`}>
-                <h3>{topic.title}</h3>
-                <ul>{topic.keyPoints.map((point) => <li key={point}>{point}</li>)}</ul>
-              </article>
-            ))}
+          <div className="lecture-note-markdown">
+            <Markdown
+              allowedElements={ALLOWED_NOTE_ELEMENTS}
+              skipHtml
+              unwrapDisallowed
+            >
+              {markdown}
+            </Markdown>
           </div>
         )}
 
@@ -52,7 +57,7 @@ export default function LectureNotePanel({ note, live, panelProps }: Props) {
       {live && note?.status === 'CAPTURING' && (
         <div className="summary-generating">
           <i />
-          <span><strong>다음 구간을 정리하고 있어요</strong><small>완성되면 새 주제로 추가됩니다.</small></span>
+          <span><strong>다음 구간을 정리하고 있어요</strong><small>현재 주제를 보완하거나 새 주제로 이어집니다.</small></span>
         </div>
       )}
       {note?.status === 'REFINED' && (

@@ -20,7 +20,7 @@ import {
   selectVisibleCaptions,
 } from '@/features/live-session/captionAdapter'
 import LearningSidebar from '@/features/live-session/LearningSidebar'
-import { getLiveLearningPreview, type LearningPanel } from '@/features/live-session/liveLearningPreview'
+import type { LearningPanel } from '@/features/live-session/liveLearningView'
 import {
   askLiveAi,
   endLiveSession,
@@ -50,7 +50,6 @@ import { usePlayback } from '@/features/live-session/usePlayback'
 import { usePageTitle } from '@/shared/lib/usePageTitle'
 import PageState from '@/shared/ui/PageState'
 
-const { summaryBlocks } = getLiveLearningPreview()
 const InstructorLiveKitStage = lazy(() => import('@/features/live-session/InstructorLiveKitStage'))
 const PlaybackPlayer = lazy(() => import('@/features/live-session/PlaybackPlayer'))
 
@@ -426,11 +425,8 @@ export default function LiveClassroomPage() {
     <LearningSidebar
       panel={panel}
       onPanelChange={setPanel}
-      currentSessionMs={positionMs}
-      onSeek={seekSession}
       selectedTermId={selectedTermId}
       onSelectedTermChange={setSelectedTermId}
-      summaryBlocks={summaryBlocks}
       lectureNote={note}
       glossaryTerms={glossary.terms}
       messages={messages}
