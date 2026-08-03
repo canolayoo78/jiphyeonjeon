@@ -16,24 +16,28 @@ stages:
 # --network host 가 필요하다. 없으면 Ryuk 연결부터 실패해 static 초기화가 터지고 모든 @SpringBootTest가
 # 연쇄 실패한다(NoClassDefFoundError). 또한 컨테이너가 root로 남기는 build 산출물은 after_script로 지운다
 # (안 지우면 공유 셸러너 작업트리에 root 소유 파일이 남아 다음 잡의 git clean이 Permission denied로 실패).
-# Flyway 버전 충돌 가드. 두 브랜치가 각자 같은 번호로 마이그레이션을 추가하면 git은 파일명이 달라
-# 충돌 없이 병합하지만 Flyway는 기동을 거부한다("Found more than one migration with version N")
-# — 실제로 그 조합으로 운영이 내려갔고, 공유 dev DB에서도 같은 일이 있었다(V16 주석 참고).
-# MR 파이프라인은 소스 브랜치에서 돌기 때문에 각 브랜치엔 그 번호가 하나뿐이라 테스트로는 잡히지 않는다.
+# 번호 충돌 가드(Flyway 마이그레이션 · ADR). 두 브랜치가 각자 같은 번호를 집으면 git은 파일명이
+# 달라 충돌 없이 병합하지만, Flyway는 기동을 거부하고("Found more than one migration with version N")
+# ADR은 "ADR-NNNN"이 어디를 가리키는지 알 수 없게 된다 — 둘 다 2026-08-03에 실제로 일어났다.
+# MR 파이프라인은 소스 브랜치에서 돌아 각 브랜치엔 그 번호가 하나뿐이라 테스트로는 잡히지 않는다.
 # 그래서 "대상 브랜치와 대조"하는 검사가 따로 필요하다. 컨테이너·DB 없이 몇 초면 끝난다.
-check-migrations:
+#
+# 이 검사만으로는 창이 남는다 — CI 통과 뒤 머지 전에 대상 브랜치가 바뀌면 못 본다. 그 창은
+# 프로젝트 설정(Merge method = 반선형 이력)이 rebase를 강제해 닫는다(ADR-0069).
+check-collisions:
   stage: test
   tags: [ec2-liveclass]
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
       changes:
         - backend/src/main/resources/db/migration/**/*
-        - scripts/check-flyway-versions.sh
+        - docs/decisions/**/*
+        - scripts/check-version-collisions.sh
         - .gitlab-ci.yml
   script:
     # 얕은 클론이면 대상 브랜치 ref가 없을 수 있어 그 브랜치만 따로 가져온다.
     - git fetch --no-tags --depth=1 origin "$CI_MERGE_REQUEST_TARGET_BRANCH_NAME"
-    - bash scripts/check-flyway-versions.sh FETCH_HEAD
+    - bash scripts/check-version-collisions.sh FETCH_HEAD
 
 test-backend:
   stage: test
