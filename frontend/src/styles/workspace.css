@@ -106,6 +106,8 @@
 .curriculum-image-field__actions .button { cursor: pointer; }
 .curriculum-image-field > p { grid-column: 2; margin: -8px 0 0; color: var(--ink-500); font-size: .67rem; }
 .curriculum-image-field > small { grid-column: 2; color: var(--red-600); font-size: .67rem; }
+/* 안내(준비 중 등)는 오류가 아니다 — 같은 small이지만 경고색을 벗긴다. */
+.curriculum-image-field > small.curriculum-image-field__notice { color: var(--ink-600); }
 .curriculum-assets-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 22px; }
 .curriculum-asset-section { min-width: 0; }
 .curriculum-asset-section h3 { margin: 0 0 4px; font-size: .88rem; }
