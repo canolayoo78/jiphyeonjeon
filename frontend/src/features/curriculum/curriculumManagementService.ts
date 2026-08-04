@@ -29,4 +29,5 @@ export type {
   CurriculumManagementService,
   InstructorCurriculumResponse,
   SaveCurriculumManagementRequest,
+  SaveCurriculumManagementResult,
 } from './curriculumManagementService.interface'
