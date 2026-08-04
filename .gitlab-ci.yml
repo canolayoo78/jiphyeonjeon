@@ -91,6 +91,9 @@ test-frontend:
 # MR 게이트: ai-api는 임시 pgvector DB와 Redis에서 검색·자막·강의 노트 통합 테스트까지 실행한다.
 # 두 의존성이 모두 필요하다 — pgvector는 자료·강조 검색 계약, Redis는 caption consumer와 강의 노트
 # outbox 계약이 실제 서버 동작에 의존하기 때문이다(fake로 대체하면 그 계약이 검증되지 않는다).
+# 저장소 루트도 read-only로 붙인다. 몇몇 테스트가 compose·env 예시와 realtime-agent fixture처럼
+# 서비스 밖 파일을 지키는데, /app에는 ai-api만 복사되어 그 경로가 없기 때문이다. 이 마운트가 없으면
+# 그 가드들을 건너뛰어야 하고, 돌지 않는 가드는 없는 것과 같다.
 test-ai-api:
   stage: test
   tags: [ec2-liveclass]
@@ -140,9 +143,11 @@ test-ai-api:
       --network host
       -e AI_API_TEST_POSTGRES_ADMIN_URL="postgresql+asyncpg://liveclass:liveclass@127.0.0.1:$AI_API_TEST_DB_PORT/postgres"
       -e AI_API_TEST_REDIS_URL="redis://127.0.0.1:$AI_API_TEST_REDIS_PORT/15"
+      -e LIVECLASS_REPO_ROOT=/repo
       -e UV_CACHE_DIR=/root/.cache/uv
       -e RUFF_CACHE_DIR=/tmp/ruff-cache
       -v "$CI_PROJECT_DIR/ai/ai-api:/src:ro"
+      -v "$CI_PROJECT_DIR:/repo:ro"
       -v ai-api-uv-cache:/root/.cache/uv
       -w /app
       ghcr.io/astral-sh/uv:python3.12-bookworm-slim
