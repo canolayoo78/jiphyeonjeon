@@ -152,6 +152,26 @@ describe('커리큘럼 작업 화면', () => {
     expect(await screen.findByAltText('대표 이미지 미리보기')).toBeInTheDocument()
   })
 
+  // 아직 저장 전이라 삭제는 로컬 선택 취소다 — 서버 지원 없이도 완전히 동작해야 한다.
+  it('새 커리큘럼에서 고른 대표 이미지를 삭제 버튼으로 지운다', async () => {
+    const user = userEvent.setup()
+    await renderAsInstructor('/instructor/curriculums/new')
+    await screen.findByRole('heading', { name: '새 커리큘럼 만들기', level: 1 })
+
+    // 이미지가 없을 때는 등록 버튼만, 고른 뒤에는 변경·삭제가 함께 보인다.
+    expect(screen.getByText('이미지 등록')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '이미지 삭제' })).not.toBeInTheDocument()
+
+    const file = new File(['image'], 'curriculum.png', { type: 'image/png' })
+    await user.upload(screen.getByLabelText('대표 이미지 등록'), file)
+    expect(await screen.findByAltText('대표 이미지 미리보기')).toBeInTheDocument()
+    expect(screen.getByText('이미지 변경')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: '이미지 삭제' }))
+    expect(screen.queryByAltText('대표 이미지 미리보기')).not.toBeInTheDocument()
+    expect(screen.getByText('이미지 등록')).toBeInTheDocument()
+  })
+
   // 초안은 DRAFT라 공개 상세(GET /curriculums/{id}, PUBLISHED-only)로 보내면 404로 튕긴다.
   // 생성 후엔 강사 엔드포인트로 읽는 관리 화면으로 바로 이동해야 한다(ADR-0041).
   it('새 커리큘럼을 만들면 관리 화면으로 이동한다', async () => {
@@ -442,13 +462,43 @@ describe('커리큘럼 작업 화면', () => {
     )
   })
 
-  it('관리 화면 기본 정보에서 대표 이미지를 변경할 수 있다', async () => {
+  // 예전엔 previewUrl만 받고 File을 버려서 화면만 바뀌고 서버엔 아무것도 안 갔다.
+  // 이제 자동 저장이 에셋 업로드 → PATCH thumbnailAssetId까지 태운다.
+  it('관리 화면 기본 정보에서 대표 이미지를 바꾸면 서버에 저장된다', async () => {
     const user = userEvent.setup()
     await renderAsInstructor('/instructor/curriculums/cur-spring-live/manage')
     await screen.findByRole('heading', { name: '라이브로 완성하는 Spring Boot', level: 1 })
     await user.click(screen.getByRole('tab', { name: '기본 정보' }))
     expect(await screen.findByAltText('대표 이미지 미리보기')).toBeInTheDocument()
-    expect(screen.getByLabelText('대표 이미지 등록')).toBeInTheDocument()
+
+    const before = getMockCurriculum('cur-spring-live')?.thumbnailUrl
+    const file = new File(['new-cover'], 'new-cover.png', { type: 'image/png' })
+    await user.upload(screen.getByLabelText('대표 이미지 등록'), file)
+
+    await waitFor(() => {
+      expect(screen.getByText('자동 저장됨')).toBeInTheDocument()
+    })
+    await waitFor(() => {
+      expect(getMockCurriculum('cur-spring-live')?.thumbnailUrl).not.toBe(before)
+    })
+
+    // 저장이 끝나면 방금 고른 이미지도 서버에 있는 이미지다 — 여기서 로컬로만 지우면 또 지운 척이 된다.
+    await user.click(screen.getByRole('button', { name: '이미지 삭제' }))
+    expect(screen.getByText(/대표 이미지 삭제는 준비 중입니다/)).toBeInTheDocument()
+    expect(screen.getByAltText('대표 이미지 미리보기')).toBeInTheDocument()
+  })
+
+  // 삭제 버튼은 UI로 완성돼 있지만 서버 반영은 아직 못 한다(PATCH가 null을 "변경 안 함"으로 처리).
+  // 지운 척하지 않고 준비 중임을 알리는 것까지가 지금의 계약이다.
+  it('저장된 대표 이미지의 삭제 버튼은 준비 중임을 알리고 이미지를 지우지 않는다', async () => {
+    const user = userEvent.setup()
+    await renderAsInstructor('/instructor/curriculums/cur-spring-live/manage')
+    await user.click(await screen.findByRole('tab', { name: '기본 정보' }))
+    expect(await screen.findByAltText('대표 이미지 미리보기')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: '이미지 삭제' }))
+    expect(screen.getByText(/대표 이미지 삭제는 준비 중입니다/)).toBeInTheDocument()
+    expect(screen.getByAltText('대표 이미지 미리보기')).toBeInTheDocument()
   })
 
   // 커리큘럼-레벨 자료 편집은 로컬 스테이징이다 — 연결 API가 없어 서버에 반영하지 않는다(ADR-0030).

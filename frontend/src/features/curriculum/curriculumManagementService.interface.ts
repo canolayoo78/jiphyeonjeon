@@ -53,10 +53,17 @@ export interface CurriculumManagementSection {
 
 export interface SaveCurriculumManagementRequest {
   curriculumId: string
-  info: { title: string; summary: string; description: string }
+  /**
+   * PATCH /instructor/curriculums/{id}로 그대로 보내는 본문. thumbnailAssetId는 새 이미지를 올렸을 때만
+   * 넣는다 — 서버는 null을 "변경 안 함"으로 다루므로(InstructorCurriculumService.applyThumbnail)
+   * 삭제는 이 필드로 표현할 수 없다. 삭제 API가 생기면 여기에 제거 표현을 더한다.
+   */
+  info: { title: string; summary: string; description: string; thumbnailAssetId?: string }
   sections: CurriculumManagementSection[]
   materials: CurriculumMaterial[]
   structureVersion: number
+  /** 미리보기용 data URL. 서버로는 보내지 않고 mock이 화면 반영에만 쓴다(생성 요청과 같은 방식). */
+  thumbnailPreviewUrl?: string | null
 }
 
 export interface SaveCurriculumManagementResult {

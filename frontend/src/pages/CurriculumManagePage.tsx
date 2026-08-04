@@ -17,6 +17,7 @@ import {
   getInstructorCurriculum,
   publishCurriculum,
   saveCurriculumManagement,
+  uploadCurriculumThumbnail,
   type CurriculumManagementSection,
   type InstructorCurriculumResponse,
 } from '@/features/curriculum/curriculumManagementService'
@@ -189,6 +190,17 @@ function CurriculumManageEditor({
     description: routeState?.draft?.description ?? storedCurriculum?.description ?? '',
   })
   const [thumbnailUrl, setThumbnailUrl] = useState<string | null>(routeState?.draft?.thumbnailUrl ?? storedCurriculum?.thumbnailUrl ?? null)
+  /**
+   * 새로 고른 대표 이미지의 원본 File. 미리보기 URL만 들고 File을 버리면 업로드할 게 없어
+   * 이미지를 바꿔도 서버에 아무것도 안 남는다 — 그게 예전 동작이었다.
+   */
+  const [thumbnailSelection, setThumbnailSelection] = useState<CurriculumImageSelection | null>(null)
+  /**
+   * 자동 저장이 서버에 올려 둔 이미지의 지문. 저장이 끝난 뒤에도 selection은 그대로 들고 있으므로
+   * (서명을 안정적으로 유지하려고) 이 값이 없으면 "저장된 이미지"와 "아직 저장 전 이미지"를 구별할 수 없고,
+   * 그러면 이미 서버에 있는 이미지를 로컬에서만 지우고 지운 척하게 된다.
+   */
+  const [savedThumbnailFingerprint, setSavedThumbnailFingerprint] = useState<string | null>(null)
   const [materials, setMaterials] = useState<CurriculumMaterial[]>(routeState?.draft?.materials ?? storedCurriculum.materials)
   const [autosave, setAutosave] = useState<'idle' | 'saving' | 'saved' | 'error'>(routeState?.created ? 'saved' : 'idle')
   const [saveError, setSaveError] = useState('')
@@ -209,9 +221,21 @@ function CurriculumManageEditor({
   // 서버에 이미 반영된 상태의 서명. 이 서명과 같으면 저장을 건너뛴다. 섹션 자체 id는 저장 후
   // 임시→실제로 바뀌므로 서명에서 제외한다(내용·순서만 본다) — 그래야 id 교체가 재저장을 유발하지 않는다.
   const savedSignatureRef = useRef<string | null>(null)
+  // 이미 올린 대표 이미지를 지문으로 기억한다 — 제목만 고쳐 다시 저장할 때 같은 파일을 또 올리지 않도록.
+  const uploadedThumbnailRef = useRef<{ fingerprint: string; assetId: string } | null>(null)
+
+  const thumbnailFingerprint = thumbnailSelection && `${thumbnailSelection.file.name}:${thumbnailSelection.file.size}`
+  /**
+   * 지금 보이는 이미지가 이미 서버에 있는가. 서버에서 읽어 온 이미지(selection 없음)이거나,
+   * 새로 골라 자동 저장까지 끝난 이미지다. 둘 다 삭제 API 없이는 지울 수 없다.
+   */
+  const isThumbnailPersisted = thumbnailUrl !== null
+    && (thumbnailSelection === null || thumbnailFingerprint === savedThumbnailFingerprint)
 
   // 자료는 fileName:fileSize로 지문을 만든다 — 새로 올린 자료의 임시 id·File이 저장 후 실제
   // materialId로 바뀌어도 지문이 안정적이라(섹션 id를 지문에서 뺀 것과 같은 이유) 재저장 루프가 안 돈다.
+  // 대표 이미지도 자료와 같은 이유로 File 지문(name:size)만 본다 — 저장 후 업로드 결과로 상태가
+  // 바뀌어도 지문이 그대로라 재저장 루프가 돌지 않는다. 미리보기 data URL을 그냥 넣으면 안 된다.
   const currentSignature = useCallback(() => JSON.stringify({
     info: curriculumInfo,
     sections: sections.map((section) => ({
@@ -220,7 +244,8 @@ function CurriculumManageEditor({
       lessons: section.lessons.map((lesson) => lesson.lessonId),
     })),
     materials: materials.map((material) => `${material.fileName}:${material.fileSize}`),
-  }), [curriculumInfo, sections, materials])
+    thumbnail: thumbnailFingerprint,
+  }), [curriculumInfo, sections, materials, thumbnailFingerprint])
 
 
   // 구조·기본정보·자료 자동저장(ADR-0042). 자료 추가/삭제도 지문에 반영돼 자동저장이 돈다 —
@@ -238,9 +263,25 @@ function CurriculumManageEditor({
     setAutosave('saving')
     setSaveError('')
     try {
+      // 새로 고른 대표 이미지를 먼저 에셋으로 올리고 assetId만 PATCH에 실어 보낸다(ADR-0023 presigned).
+      // 같은 파일을 이미 올렸으면 그 assetId를 재사용한다.
+      let thumbnailAssetId: string | undefined
+      if (thumbnailSelection && thumbnailFingerprint) {
+        if (uploadedThumbnailRef.current?.fingerprint === thumbnailFingerprint) {
+          thumbnailAssetId = uploadedThumbnailRef.current.assetId
+        } else {
+          const assetId = await uploadCurriculumThumbnail(thumbnailSelection.file)
+          if (assetId) {
+            uploadedThumbnailRef.current = { fingerprint: thumbnailFingerprint, assetId }
+            thumbnailAssetId = assetId
+          }
+        }
+      }
+
       const result = await saveCurriculumManagement({
         curriculumId,
-        info: curriculumInfo,
+        info: thumbnailAssetId ? { ...curriculumInfo, thumbnailAssetId } : curriculumInfo,
+        thumbnailPreviewUrl: thumbnailSelection?.previewUrl ?? null,
         sections,
         // 커리큘럼-레벨 자료(ADR-0042). 새로 선택한 자료는 업로드·연결되고 사라진 자료는 삭제된다.
         materials,
@@ -262,6 +303,14 @@ function CurriculumManageEditor({
       setAutosave('saved')
       // 사이드바 등 다른 화면이 최신 구조를 읽도록.
       queryClient.invalidateQueries({ queryKey: ['curriculum-lesson-navigation', curriculumId] })
+      // 대표 이미지는 이 화면 밖(내 커리큘럼 카드·공개 목록·상세)에서도 쓰인다 — 안 비우면
+      // staleTime 동안 옛 이미지가 그대로 보인다.
+      if (thumbnailAssetId) {
+        // 이 지문의 이미지는 이제 서버에 있다 — 로컬에서만 지우는 걸 막는 근거가 된다.
+        setSavedThumbnailFingerprint(thumbnailFingerprint)
+        queryClient.invalidateQueries({ queryKey: ['my-curriculums'] })
+        queryClient.invalidateQueries({ queryKey: ['curriculum-management', curriculumId] })
+      }
       return true
     } catch (error) {
       setAutosave('error')
@@ -280,7 +329,7 @@ function CurriculumManageEditor({
         void flushSave()
       }
     }
-  }, [curriculumId, curriculumInfo, sections, materials, currentSignature, queryClient])
+  }, [curriculumId, curriculumInfo, sections, materials, thumbnailSelection, thumbnailFingerprint, currentSignature, queryClient])
 
   // 변경 후 디바운스 자동저장. 첫 렌더에서는 현재 상태를 "저장됨"으로 기록만 하고 저장하지 않는다.
   useEffect(() => {
@@ -340,8 +389,9 @@ function CurriculumManageEditor({
     setCurriculumInfo((current) => ({ ...current, [field]: value }))
   }
 
-  const updateThumbnail = (value: string | null) => {
-    setThumbnailUrl(value)
+  const updateThumbnail = (selection: CurriculumImageSelection | null) => {
+    setThumbnailSelection(selection)
+    setThumbnailUrl(selection?.previewUrl ?? null)
   }
 
   const updateMaterials = (value: CurriculumMaterial[]) => {
@@ -713,10 +763,19 @@ function CurriculumManageEditor({
                 <h3>대표 이미지</h3>
                 <p>목록과 상세 화면에서 커리큘럼을 구분하는 이미지입니다.</p>
               </div>
+              {/*
+                이미 서버에 저장된 이미지는 아직 지울 수 없다 — PATCH가 null thumbnailAssetId를
+                "변경 안 함"으로 처리하므로 지운 것처럼 보이고 서버엔 남는다. 버튼은 그대로 두고
+                안내만 띄운다. 삭제 API가 생기면 이 prop만 떼면 된다.
+                방금 새로 고른(아직 저장 전) 이미지는 로컬 취소라 그냥 지워진다.
+              */}
               <CurriculumImageField
                 id="manage-curriculum-thumbnail"
                 previewUrl={thumbnailUrl}
-                onChange={(selection: CurriculumImageSelection | null) => updateThumbnail(selection?.previewUrl ?? null)}
+                onChange={updateThumbnail}
+                removalUnsupportedReason={isThumbnailPersisted
+                  ? '대표 이미지 삭제는 준비 중입니다. 지금은 다른 이미지로 변경만 저장됩니다.'
+                  : undefined}
               />
             </div>
           </Panel>

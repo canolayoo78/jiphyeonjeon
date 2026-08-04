@@ -100,6 +100,10 @@ export const mockCurriculumManagementService = {
     curriculum.title = request.info.title
     curriculum.summary = request.info.summary
     curriculum.description = request.info.description
+    // 새 에셋을 올렸을 때만 대표 이미지를 바꾼다 — HTTP 구현과 같은 계약(미전달은 "변경 안 함").
+    if (request.info.thumbnailAssetId && request.thumbnailPreviewUrl) {
+      curriculum.thumbnailUrl = request.thumbnailPreviewUrl
+    }
 
     // 새 섹션에 실제 id를 부여(HTTP 구현과 동일 계약) — 저장 후 로컬 상태가 실제 id를 갖도록.
     const sectionIdMap: Record<string, string> = {}
