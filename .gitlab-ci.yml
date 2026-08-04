@@ -88,6 +88,73 @@ test-frontend:
       node:22-alpine
       sh -c "apk add --no-cache tzdata && npm ci && npx vitest run"
 
+# MR 게이트: ai-api는 임시 pgvector DB와 Redis에서 검색·자막·강의 노트 통합 테스트까지 실행한다.
+# 두 의존성이 모두 필요하다 — pgvector는 자료·강조 검색 계약, Redis는 caption consumer와 강의 노트
+# outbox 계약이 실제 서버 동작에 의존하기 때문이다(fake로 대체하면 그 계약이 검증되지 않는다).
+test-ai-api:
+  stage: test
+  tags: [ec2-liveclass]
+  resource_group: ai-api-test
+  variables:
+    AI_API_TEST_DB_CONTAINER: liveclass-ai-api-ci-postgres
+    AI_API_TEST_DB_PORT: "15434"
+    AI_API_TEST_REDIS_CONTAINER: liveclass-ai-api-ci-redis
+    AI_API_TEST_REDIS_PORT: "16380"
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        - ai/ai-api/**/*
+        - .gitlab-ci.yml
+  before_script:
+    - docker rm -f "$AI_API_TEST_DB_CONTAINER" "$AI_API_TEST_REDIS_CONTAINER" >/dev/null 2>&1 || true
+    - >
+      docker run -d
+      --name "$AI_API_TEST_DB_CONTAINER"
+      -e POSTGRES_USER=liveclass
+      -e POSTGRES_PASSWORD=liveclass
+      -p "127.0.0.1:$AI_API_TEST_DB_PORT:5432"
+      pgvector/pgvector:pg16
+    - >
+      docker run -d
+      --name "$AI_API_TEST_REDIS_CONTAINER"
+      -p "127.0.0.1:$AI_API_TEST_REDIS_PORT:6379"
+      redis:7-alpine
+    - |
+      ready=0
+      for attempt in $(seq 1 30); do
+        if docker exec "$AI_API_TEST_DB_CONTAINER" pg_isready -U liveclass -d postgres \
+           && docker exec "$AI_API_TEST_REDIS_CONTAINER" redis-cli ping; then
+          ready=1
+          break
+        fi
+        sleep 1
+      done
+      if [ "$ready" != "1" ]; then
+        docker logs "$AI_API_TEST_DB_CONTAINER"
+        docker logs "$AI_API_TEST_REDIS_CONTAINER"
+        exit 1
+      fi
+  script:
+    - >
+      docker run --rm
+      --network host
+      -e AI_API_TEST_POSTGRES_ADMIN_URL="postgresql+asyncpg://liveclass:liveclass@127.0.0.1:$AI_API_TEST_DB_PORT/postgres"
+      -e AI_API_TEST_REDIS_URL="redis://127.0.0.1:$AI_API_TEST_REDIS_PORT/15"
+      -e UV_CACHE_DIR=/root/.cache/uv
+      -e RUFF_CACHE_DIR=/tmp/ruff-cache
+      -v "$CI_PROJECT_DIR/ai/ai-api:/src:ro"
+      -v ai-api-uv-cache:/root/.cache/uv
+      -w /app
+      ghcr.io/astral-sh/uv:python3.12-bookworm-slim
+      sh -c "cp -a /src/. /app/ && rm -rf /app/.venv &&
+      uv sync --frozen --group dev &&
+      uv run --frozen pytest -q -p no:cacheprovider &&
+      uv run --frozen ruff check app tests scripts &&
+      uv run --frozen ruff format --check app tests scripts &&
+      uv build --out-dir /tmp/dist"
+  after_script:
+    - docker rm -f "$AI_API_TEST_DB_CONTAINER" "$AI_API_TEST_REDIS_CONTAINER" >/dev/null 2>&1 || true
+
 # MR 게이트: ai-worker는 임시 pgvector DB에서 migration·저장 계약까지 포함한 전체 테스트를 실행한다.
 test-ai-worker:
   stage: test
