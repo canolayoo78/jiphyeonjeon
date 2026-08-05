@@ -41,7 +41,14 @@ check-collisions:
 
 test-backend:
   stage: test
-  tags: [ec2-liveclass]
+  # 테스트 전용 러너(8코어). EC2는 4코어에 운영 스택·녹화·CI가 전부 얹혀 있어, 가장 무거운 이 잡이
+  # 운영과 CPU를 다퉜다. 실측(잡 400개): 실행 최소 4s → 최대 1,050s(253배 편차), 부하 18/4코어.
+  # 잡이 도는 동안 test-frontend는 대기만 p90 530초였다(러너 concurrent=1).
+  #
+  # build·deploy는 옮기지 못한다 — shell executor로 그 호스트에서 제자리 배포하고 시크릿
+  # (/etc/liveclass/.env.prod)도 거기에만 있다. 그래서 무거운 테스트만 뗀다.
+  # 되돌리려면 이 태그를 [ec2-liveclass]로 되돌리면 끝이다. 러너 구성은 infra/ci/lazy-runner/.
+  tags: [lazy-test]
   resource_group: backend-test        # gradle-cache named volume 동시 접근 직렬화(동시 MR 파이프라인 대비)
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
