@@ -42,16 +42,27 @@ import java.util.Base64;
  * </pre>
  *
  * <p><b>키를 어떻게 만드느냐가 5~7배를 가른다.</b> 라이브러리는
- * {@code ECNamedCurveTable.getParameterSpec("prime256v1")}이 준 스펙으로 키를 만드는데, 그러면
- * BouncyCastle이 일반 경로를 탄다. {@code ECGenParameterSpec("secp256r1")}으로 만들면 최적화된
- * 이름 곡선 경로를 탄다 — <b>같은 곡선, 같은 수학인데 생성 5.3배·ECDH 6.7배 차이</b>다.
+ * {@code ECNamedCurveTable.getParameterSpec("prime256v1")}이 준 스펙으로 키를 만들고, 우리는
+ * {@code ECGenParameterSpec("secp256r1")}으로 만든다. 실측 차이가 이만큼이다.
+ *
+ * <pre>
+ *   키쌍 생성   ECGenParameterSpec   0.253ms   vs   스펙 직접   1.437ms   (5.3배)
+ *   ECDH        위 방식 키           0.365ms   vs   스펙 직접   2.240ms   (6.7배)
+ * </pre>
+ *
+ * <p><b>원인은 밝히지 못했다.</b> 곡선 구현이 다를 것이라 짐작했으나 확인해 보니 양쪽 다
+ * {@code SecP256R1Curve}이고 <b>인스턴스까지 같다</b>. 스펙 객체를 재사용해도 차이가 남는다.
+ * 그러니 "어차피 같은 곡선인데"라는 이유로 되돌리지 말 것 — 효과는 재현되고 원인만 모른다.
  *
  * <p>CPU가 발송 처리량의 천장이라(부하 중 사용률 93.5%, 유휴 1.1%) 이 차이가 그대로 처리량이 된다.
  *
  * <p><b>스레드마다 도구를 따로 둔다.</b> {@code Cipher}·{@code KeyAgreement}·{@code Mac}·
  * {@code Signature}·{@code KeyPairGenerator}는 상태를 갖고 <b>스레드 안전하지 않다</b>. 공유하면
- * 조용히 깨진다. 호출마다 새로 만드는 것도 방법이지만(라이브러리가 그렇게 한다) 곡선 초기화가
- * 비싸므로, 스레드마다 한 번만 만들어 재사용한다.
+ * 조용히 깨진다.
+ *
+ * <p>다만 <b>이건 성능 때문이 아니다</b>. 도구를 매번 만드는 비용은 다 합쳐 0.066ms로
+ * (생성기 0.053 · 합의 0.007 · 난수 0.006) 건당 6ms에 견주면 없는 것과 같다. 스레드 안전을
+ * 지키는 가장 단순한 방법이라서 이렇게 둔 것이지, 여기서 시간을 아끼는 것이 아니다.
  */
 final class WebPushCrypto {
 
