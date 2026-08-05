@@ -1,4 +1,26 @@
-# CI/CD — EC2 자체 러너(shell executor, tag: ec2-liveclass)에서 제자리 빌드·배포.
+# CI/CD — 역할이 다른 러너 두 대.
+#
+#   ec2-liveclass  빌드·배포 전용(shell executor). 운영 스택이 이 호스트에 있고 시크릿
+#                  (/etc/liveclass/.env.prod)도 여기에만 있어 배포는 옮길 수 없다.
+#   lazy-test      테스트 전용(8코어). test-* 와 check-collisions 가 전부 여기서 돈다.
+#
+# **왜 테스트를 전부 EC2에서 뺐나 — EC2는 t2.xlarge(버스터블)다.**
+# 지속 가능한 CPU가 4 vCPU의 22.5%, 즉 0.9 vCPU뿐이다. 그 이상을 계속 쓰면 크레딧이 바닥나고
+# 하이퍼바이저가 baseline으로 조인다. 2026-08-05 실측(sar):
+#
+#   14:30~14:50  user 81~87% / idle 3%     ← CI가 CPU를 꽉 채워 태움
+#   15:00        steal 53.6%               ← 크레딧 소진
+#   15:00~19:20  steal 44~63%              ← 4시간 반 내내 반쪽 성능
+#   19:30        steal 0.9% / idle 89%     ← 부하 그치자 정상
+#
+# 그 4시간 반 동안 같은 프론트 스위트(120파일·1004건)가 103초 → 307초가 됐다. 테스트는 한 줄도
+# 늘지 않았다. 더 중요한 건 **운영 서비스도 같이 반쪽이 됐다는 것**이다 — 라이브 강의가 같은 박스다.
+#
+# 용량 계산: 지속 예산 3,240 vCPU초/시간 중 운영이 상시 ~1,000을 쓰므로 CI 몫은 2,232.
+# 파이프라인 1회가 578 vCPU초였으니 시간당 3.9회가 한계였고, 피크에는 3배를 넘겼다.
+# 그래서 "덜 쓰기"가 아니라 "옮기기"가 답이다. 되돌리려면 각 잡의 tags를 [ec2-liveclass]로
+# 되돌리면 끝이다. 러너 구성은 infra/ci/lazy-runner/.
+#
 # 단일 호스트라 레지스트리/SSH 없음. docker-compose.prod.yml의 name: liveclass 고정 덕에
 # 러너 빌드 디렉토리와 무관하게 항상 같은 liveclass 스택을 갱신한다.
 stages:
@@ -26,7 +48,8 @@ stages:
 # 프로젝트 설정(Merge method = 반선형 이력)이 rebase를 강제해 닫는다(ADR-0069).
 check-collisions:
   stage: test
-  tags: [ec2-liveclass]
+  # git과 bash만 쓰는 3초짜리 잡인데 EC2 단일 슬롯 뒤에서 대기 중앙값 99초·p90 514초였다.
+  tags: [lazy-test]
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
       changes:
@@ -41,13 +64,6 @@ check-collisions:
 
 test-backend:
   stage: test
-  # 테스트 전용 러너(8코어). EC2는 4코어에 운영 스택·녹화·CI가 전부 얹혀 있어, 가장 무거운 이 잡이
-  # 운영과 CPU를 다퉜다. 실측(잡 400개): 실행 최소 4s → 최대 1,050s(253배 편차), 부하 18/4코어.
-  # 잡이 도는 동안 test-frontend는 대기만 p90 530초였다(러너 concurrent=1).
-  #
-  # build·deploy는 옮기지 못한다 — shell executor로 그 호스트에서 제자리 배포하고 시크릿
-  # (/etc/liveclass/.env.prod)도 거기에만 있다. 그래서 무거운 테스트만 뗀다.
-  # 되돌리려면 이 태그를 [ec2-liveclass]로 되돌리면 끝이다. 러너 구성은 infra/ci/lazy-runner/.
   tags: [lazy-test]
   resource_group: backend-test        # gradle-cache named volume 동시 접근 직렬화(동시 MR 파이프라인 대비)
   rules:
@@ -73,16 +89,25 @@ test-backend:
 
 test-frontend:
   stage: test
-  tags: [ec2-liveclass]
+  tags: [lazy-test]
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
       changes:
         - frontend/**/*
         - .gitlab-ci.yml
   script:
-    # node_modules는 named volume(frontend-node-modules)으로 분리 마운트 — 호스트 워크스페이스
-    # 마운트(frontend:/app) 위에 npm ci가 그대로 설치하면 호스트 frontend/node_modules가 컨테이너
-    # 아키텍처(musl/alpine)로 오염되거나, 이전 실행 잔존물이 재사용돼 lockfile과 어긋날 수 있다.
+    # node_modules는 named volume으로 분리 마운트 — 호스트 워크스페이스 마운트(frontend:/app) 위에
+    # npm ci가 그대로 설치하면 호스트 frontend/node_modules가 컨테이너 아키텍처(musl/alpine)로
+    # 오염되거나, 이전 실행 잔존물이 재사용돼 lockfile과 어긋날 수 있다.
+    #
+    # **볼륨 이름에 $CI_CONCURRENT_ID를 붙인다.** 이 잡은 resource_group이 없어 서로 다른 MR의
+    # 파이프라인이 같은 러너에서 동시에 들어올 수 있다. 이름이 고정이면 한쪽의 `npm ci`가
+    # 다른 쪽이 쓰고 있는 node_modules를 지운다 — 지금까지 안 터진 건 러너가 concurrent=1이라
+    # 우연히 직렬이었기 때문이고, 동시 실행을 켜는 순간 드러날 자리다. 슬롯마다 볼륨을 갈라 막는다.
+    #
+    # npm 캐시도 슬롯별 볼륨에 남긴다. npm ci는 매번 node_modules를 지우고 새로 설치하므로,
+    # 캐시가 없으면 그때마다 레지스트리에서 받아온다(콜드 59초 → 웜 22초).
+    #
     # TZ=Asia/Seoul: 시각 포맷 테스트가 앱/EC2와 같은 KST를 전제로 한다(Intl.DateTimeFormat의
     # 기본 timeZone = 런타임 TZ). 지정 안 하면 컨테이너 기본 UTC라 "오후 7:00" 같은 단언이 어긋난다.
     # tzdata는 alpine에 zoneinfo가 없어 libc 경로까지 확실히 하려고 설치(ICU만으로도 Intl은 되지만 방어).
@@ -90,7 +115,8 @@ test-frontend:
       docker run --rm
       -e TZ=Asia/Seoul
       -v "$CI_PROJECT_DIR/frontend:/app"
-      -v frontend-node-modules:/app/node_modules
+      -v "frontend-node-modules-$CI_CONCURRENT_ID:/app/node_modules"
+      -v "frontend-npm-cache-$CI_CONCURRENT_ID:/root/.npm"
       -w /app
       node:22-alpine
       sh -c "apk add --no-cache tzdata && npm ci && npx vitest run"
@@ -103,7 +129,7 @@ test-frontend:
 # 그 가드들을 건너뛰어야 하고, 돌지 않는 가드는 없는 것과 같다.
 test-ai-api:
   stage: test
-  tags: [ec2-liveclass]
+  tags: [lazy-test]
   resource_group: ai-api-test
   variables:
     AI_API_TEST_DB_CONTAINER: liveclass-ai-api-ci-postgres
@@ -170,7 +196,7 @@ test-ai-api:
 # MR 게이트: ai-worker는 임시 pgvector DB에서 migration·저장 계약까지 포함한 전체 테스트를 실행한다.
 test-ai-worker:
   stage: test
-  tags: [ec2-liveclass]
+  tags: [lazy-test]
   resource_group: ai-worker-test
   variables:
     AI_WORKER_TEST_DB_CONTAINER: liveclass-ai-worker-ci-postgres
@@ -226,7 +252,7 @@ test-ai-worker:
 # Nemotron CUDA extra는 GPU 배포 job이 frozen lock으로 설치하고 CUDA smoke를 수행한다.
 test-realtime-agent:
   stage: test
-  tags: [ec2-liveclass]
+  tags: [lazy-test]
   resource_group: realtime-agent-test
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
@@ -256,7 +282,7 @@ test-realtime-agent:
 # 실제 CUDA dependency와 pinned model warmup은 GPU host에서 별도로 검증한다.
 test-bge-runtime:
   stage: test
-  tags: [ec2-liveclass]
+  tags: [lazy-test]
   resource_group: bge-runtime-test
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
@@ -280,14 +306,26 @@ test-bge-runtime:
       uv build --out-dir /tmp/dist"
 
 # MR 게이트: prod 이미지가 빌드되는지 검증(배포 안 함). 실제 시크릿 불필요 → 더미로 보간만 충족,
-# -p ci 로 prod 이미지(liveclass-*)와 격리한다.
+# -p ci-<슬롯> 으로 prod 이미지(liveclass-*)와 격리한다.
+#
+# 프로젝트 이름에 $CI_CONCURRENT_ID를 붙이는 이유: 러너 동시 실행을 2로 올리면 서로 다른 MR의
+# build가 겹칠 수 있는데, 이름이 고정이면 둘이 같은 ci-backend·ci-frontend 태그를 두고 다툰다.
+# 검증용 이미지라 덮어써도 큰 탈은 없지만, 슬롯마다 갈라 두면 애초에 다툴 일이 없다.
 build:
   stage: build
   tags: [ec2-liveclass]
+  # **테스트를 기다리지 않는다.** 이 잡은 어떤 테스트의 아티팩트도 쓰지 않는데 스테이지 순서만으로
+  # 뒤에 서 있었다. 실측(파이프라인 169584): 실작업 389초짜리가 파이프라인 598초로 늘었고, 그중
+  # 207초는 EC2 단일 슬롯 앞에서 그냥 대기한 시간이었다. needs: [] 로 파이프라인 시작과 동시에 돈다.
+  #
+  # 테스트가 깨져도 이 잡은 돈다 — 둘은 독립된 게이트이고, 어느 하나라도 빨간불이면 머지는 막힌다
+  # (only_allow_merge_if_pipeline_succeeds). 실패한 MR에서 빌드 한 번을 더 태우는 값으로
+  # 모든 MR의 대기를 없애는 거래다.
+  needs: []
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
   script:
-    - POSTGRES_PASSWORD=ci MINIO_ROOT_PASSWORD=ci RABBITMQ_PASSWORD=ci AI_INTERNAL_SECRET=ci MEDIA_SOURCE_SECRET=ci MEDIA_CALLBACK_SECRET=ci docker compose -p ci -f docker-compose.prod.yml build backend frontend
+    - POSTGRES_PASSWORD=ci MINIO_ROOT_PASSWORD=ci RABBITMQ_PASSWORD=ci AI_INTERNAL_SECRET=ci MEDIA_SOURCE_SECRET=ci MEDIA_CALLBACK_SECRET=ci docker compose -p "ci-$CI_CONCURRENT_ID" -f docker-compose.prod.yml build backend frontend
     
 # master 배포: 호스트의 /etc/liveclass/.env.prod 로 up --build, healthy까지 대기.
 deploy:
