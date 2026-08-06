@@ -368,8 +368,16 @@ deploy-livekit:
       when: manual
       allow_failure: true          # 수동 미실행이 파이프라인을 막지 않게
   script:
-    - docker compose -f infra/livekit/docker-compose.yml up -d --build
-    - docker compose -f infra/livekit/docker-compose.yml ps
+    # --env-file 이 필요하다. egress-purger가 EGRESS_PURGE_SECRET을 필수(`:?`)로 받는데, 이 값은
+    # 커밋하지 않고 호스트 파일에만 둔다. 없으면 up 이전 보간 단계에서 잡이 죽는다 — 실제로
+    # 2026-08-06 첫 배포가 그렇게 실패했다(스택은 손대기 전이라 무사했다).
+    # 이 디렉토리에 .env는 없으므로 이 지정이 덮어쓰는 것도 없다.
+    - >
+      docker compose -f infra/livekit/docker-compose.yml
+      --env-file /etc/liveclass/livekit/purger.env up -d --build
+    - >
+      docker compose -f infra/livekit/docker-compose.yml
+      --env-file /etc/liveclass/livekit/purger.env ps
 
 # GPU realtime-agent 배포 — GPU 서버의 사용자 모드 project runner가 root 권한 없이 실행한다.
 # DEPLOY_ALL=1이면 EC2 앱·LiveKit 배포가 모두 성공한 뒤 실행하고, 평상시에는 agent 변경 때만 실행한다.
