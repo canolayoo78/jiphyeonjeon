@@ -142,6 +142,9 @@ test-ai-api:
         - ai/ai-api/**/*
         - .gitlab-ci.yml
   before_script:
+    # 준비 대기는 90초다. 30초는 "이 기계는 한가하다"는 가정이었는데, 테스트 러너를 여러 잡이
+    # 나눠 쓰면서 2026-08-06에 postgres가 준비되기까지 35초가 걸려 이 잡이 죽었다.
+    # 늘려도 정상일 때는 몇 초에 끝나므로 손해가 없고, 진짜 기동 실패는 90초 뒤 그대로 실패한다.
     - docker rm -f "$AI_API_TEST_DB_CONTAINER" "$AI_API_TEST_REDIS_CONTAINER" >/dev/null 2>&1 || true
     - >
       docker run -d
@@ -156,10 +159,15 @@ test-ai-api:
       -p "127.0.0.1:$AI_API_TEST_REDIS_PORT:6379"
       redis:7-alpine
     - |
+      # **게시 포트를 확인한다.** 전에는 `docker exec pg_isready`만 봤는데 그것은 컨테이너 안의
+      # 유닉스 소켓을 확인할 뿐이고, 테스트는 호스트의 127.0.0.1:$PORT로 붙는다. 그 둘이 갈려
+      # "준비 완료" 뒤에 ConnectionRefused가 났다(2026-08-06). 테스트가 쓰는 경로를 그대로 확인한다.
       ready=0
-      for attempt in $(seq 1 30); do
+      for attempt in $(seq 1 90); do
         if docker exec "$AI_API_TEST_DB_CONTAINER" pg_isready -U liveclass -d postgres \
-           && docker exec "$AI_API_TEST_REDIS_CONTAINER" redis-cli ping; then
+           && docker exec "$AI_API_TEST_REDIS_CONTAINER" redis-cli ping \
+           && bash -c "cat < /dev/null > /dev/tcp/127.0.0.1/$AI_API_TEST_DB_PORT" \
+           && bash -c "cat < /dev/null > /dev/tcp/127.0.0.1/$AI_API_TEST_REDIS_PORT"; then
           ready=1
           break
         fi
@@ -216,9 +224,11 @@ test-ai-worker:
       -p "127.0.0.1:$AI_WORKER_TEST_DB_PORT:5432"
       pgvector/pgvector:pg16
     - |
+      # ai-api와 같은 이유로 게시 포트까지 확인한다(컨테이너 안이 아니라 테스트가 붙는 경로).
       ready=0
-      for attempt in $(seq 1 30); do
-        if docker exec "$AI_WORKER_TEST_DB_CONTAINER" pg_isready -U liveclass -d postgres; then
+      for attempt in $(seq 1 90); do
+        if docker exec "$AI_WORKER_TEST_DB_CONTAINER" pg_isready -U liveclass -d postgres \
+           && bash -c "cat < /dev/null > /dev/tcp/127.0.0.1/$AI_WORKER_TEST_DB_PORT"; then
           ready=1
           break
         fi
