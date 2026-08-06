@@ -17,7 +17,7 @@ import {
   selectCaptionViews,
   selectVisibleCaptions,
 } from '@/features/live-session/captionAdapter'
-import LearningSidebar from '@/features/live-session/LearningSidebar'
+import LearningSidebar, { type GlossaryFocusRequest } from '@/features/live-session/LearningSidebar'
 import LivePrestartStage from '@/features/live-session/LivePrestartStage'
 import { isPrestartStatus, prestartNotice } from '@/features/live-session/livePrestart'
 import type { LearningPanel } from '@/features/live-session/liveLearningPreview'
@@ -142,6 +142,7 @@ export default function LiveClassroomPage() {
   const [captionConnectionState, setCaptionConnectionState] = useState<ChatConnectionState>('connecting')
   const [panel, setPanel] = useState<LearningPanel>('discussion')
   const [selectedTermId, setSelectedTermId] = useState<string | null>(null)
+  const [glossaryFocusRequest, setGlossaryFocusRequest] = useState<GlossaryFocusRequest | null>(null)
   const [positionMs, setPositionMs] = useState(0)
   const [message, setMessage] = useState('')
   const [isQuestion, setIsQuestion] = useState(false)
@@ -395,6 +396,7 @@ export default function LiveClassroomPage() {
 
   const openGlossaryTerm = (termId: string) => {
     setSelectedTermId(termId)
+    setGlossaryFocusRequest((current) => ({ termId, sequence: (current?.sequence ?? 0) + 1 }))
     setPanel('glossary')
   }
 
@@ -531,6 +533,7 @@ export default function LiveClassroomPage() {
       onPanelChange={setPanel}
       selectedTermId={selectedTermId}
       onSelectedTermChange={setSelectedTermId}
+      glossaryFocusRequest={glossaryFocusRequest}
       lectureNote={note}
       glossaryTerms={glossary.terms}
       messages={messages}
