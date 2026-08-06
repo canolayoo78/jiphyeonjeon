@@ -142,6 +142,9 @@ test-ai-api:
         - ai/ai-api/**/*
         - .gitlab-ci.yml
   before_script:
+    # 준비 대기는 90초다. 30초는 "이 기계는 한가하다"는 가정이었는데, 테스트 러너를 여러 잡이
+    # 나눠 쓰면서 2026-08-06에 postgres가 준비되기까지 35초가 걸려 이 잡이 죽었다.
+    # 늘려도 정상일 때는 몇 초에 끝나므로 손해가 없고, 진짜 기동 실패는 90초 뒤 그대로 실패한다.
     - docker rm -f "$AI_API_TEST_DB_CONTAINER" "$AI_API_TEST_REDIS_CONTAINER" >/dev/null 2>&1 || true
     - >
       docker run -d
@@ -157,7 +160,7 @@ test-ai-api:
       redis:7-alpine
     - |
       ready=0
-      for attempt in $(seq 1 30); do
+      for attempt in $(seq 1 90); do
         if docker exec "$AI_API_TEST_DB_CONTAINER" pg_isready -U liveclass -d postgres \
            && docker exec "$AI_API_TEST_REDIS_CONTAINER" redis-cli ping; then
           ready=1
@@ -217,7 +220,7 @@ test-ai-worker:
       pgvector/pgvector:pg16
     - |
       ready=0
-      for attempt in $(seq 1 30); do
+      for attempt in $(seq 1 90); do
         if docker exec "$AI_WORKER_TEST_DB_CONTAINER" pg_isready -U liveclass -d postgres; then
           ready=1
           break
