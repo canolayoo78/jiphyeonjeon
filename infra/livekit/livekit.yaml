@@ -8,7 +8,7 @@ webhook:
   # 이 key의 secret으로 JWT를 서명하고, Spring이 같은 secret으로 검증한다(keys와 동일해야 함).
   api_key: <API_KEY>
   urls:
-    - https://i15a703.p.ssafy.io/api/webhooks/livekit   # app nginx가 /api를 backend로 프록시
+    - https://jiphyeonjeon.thdwjdrl.com/api/webhooks/livekit   # app nginx가 /api를 backend로 프록시
 rtc:
   # 단일 UDP mux. 7882가 아니라 3478인 이유는 ADR-0078 — 학교/사내망에서 7000~7999 대역이
   # 통째로 막힌다. 실측(12회 전송, 서버 tcpdump 도착 수):
