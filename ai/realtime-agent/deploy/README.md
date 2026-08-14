@@ -184,9 +184,11 @@ LiveKit 내부 Redis `6379`는 사용하지 않는다. OpenAI provider의 WSS는
 여섯 개가 함께 죽는다.
 
 ~~~sh
-ai/realtime-agent/deploy/bin/liveclass-gpu-stack status   # 조회만
-ai/realtime-agent/deploy/bin/liveclass-gpu-stack          # 내려간 것만 기동
+~/.local/bin/liveclass-gpu-stack status   # 조회만
+~/.local/bin/liveclass-gpu-stack          # 내려간 것만 기동
 ~~~
+
+bootstrap 이전에 설치된 host는 `deploy/install.sh`를 다시 실행하면 이 명령이 추가된다.
 
 개별 supervisor를 직접 다루려면 아래를 쓴다.
 

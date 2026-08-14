@@ -34,6 +34,8 @@ install -m 0755 "$SCRIPT_DIR/bin/liveclass-nemotron-nemo-supervisor" \
     "$BIN_DIR/liveclass-nemotron-nemo-supervisor"
 install -m 0755 "$SCRIPT_DIR/bin/liveclass-gitlab-runner-user" \
     "$BIN_DIR/liveclass-gitlab-runner-user"
+install -m 0755 "$SCRIPT_DIR/bin/liveclass-gpu-stack" \
+    "$BIN_DIR/liveclass-gpu-stack"
 install -m 0755 "$UV_SOURCE" "$BIN_DIR/uv"
 
 cc -shared -fPIC -O2 -Wall -Wextra -Werror \

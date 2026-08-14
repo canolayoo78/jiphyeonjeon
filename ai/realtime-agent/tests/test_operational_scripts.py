@@ -627,6 +627,7 @@ def test_rootless_supervisor_keeps_tunnel_and_dual_agents_under_tmux() -> None:
     assert "nemotron-nemo)" in supervisor
     assert "NEMO_RUNTIME_BASE_URL" in supervisor
     assert "liveclass-nemotron-nemo-supervisor" in installer
+    assert "liveclass-gpu-stack" in installer
     assert "nemotron-nemo.env.example" in installer
     assert "realtime-agent-nemo.env.example" in installer
     assert "systemctl" not in supervisor
