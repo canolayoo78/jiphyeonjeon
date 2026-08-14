@@ -177,6 +177,19 @@ prod는 `redis://127.0.0.1:6390/0`, dev는 password를 포함한 `redis://...@12
 LiveKit 내부 Redis `6379`는 사용하지 않는다. OpenAI provider의 WSS는 tunnel과 별도인 outbound TLS 연결이고
 `OPENAI_API_KEY`는 dev profile 파일로만 주입한다.
 
+여섯 프로세스(prod·dev agent, bge-runtime, control tunnel, BGE tunnel, Runner)를 한 번에 보고 내려간
+것만 올리려면 `liveclass-gpu-stack`을 쓴다. `status`는 조회만 하므로 진행 중인 강의의 자막을 끊지
+않는다. 인자 없이 실행하면 tunnel → agent → bge → runner 순서로 기동하고 준비될 때까지 기다린다.
+이 프로세스들은 기동한 셸과 같은 cgroup에 있어, 상위 unit(예: JupyterHub 사용자 서버)이 정지되면
+여섯 개가 함께 죽는다.
+
+~~~sh
+ai/realtime-agent/deploy/bin/liveclass-gpu-stack status   # 조회만
+ai/realtime-agent/deploy/bin/liveclass-gpu-stack          # 내려간 것만 기동
+~~~
+
+개별 supervisor를 직접 다루려면 아래를 쓴다.
+
 ~~~sh
 ~/.local/bin/liveclass-realtime-agent-supervisor status
 ~/.local/bin/liveclass-realtime-agent-supervisor logs-agent-prod

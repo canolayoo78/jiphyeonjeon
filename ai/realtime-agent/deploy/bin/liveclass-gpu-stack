@@ -1,0 +1,128 @@
+#!/bin/sh
+# GPU 스택 전체를 한 번에 확인하고, 내려간 것만 골라 올린다.
+#
+#   liveclass-gpu-stack          내려간 것만 기동하고 준비될 때까지 기다린다
+#   liveclass-gpu-stack status   아무것도 건드리지 않고 상태만 본다
+#
+# realtime-agent(prod·dev), bge-runtime, 두 SSH tunnel, GitLab Runner는 각자
+# supervisor를 갖지만 서로 의존한다. tunnel 없이 agent만 올리면 LiveKit과 Redis에
+# 붙지 못하므로 tunnel → agent → bge → runner 순서를 지킨다.
+#
+# 이 프로세스들은 기동한 셸과 같은 cgroup에 속한다. JupyterHub 사용자 서버처럼
+# 상위 unit이 정지되면 여섯 개가 함께 죽으므로, 그때 이 명령 하나로 되살린다.
+
+set -eu
+
+AGENT_SUPERVISOR="${LIVECLASS_AGENT_SUPERVISOR:-$HOME/.local/bin/liveclass-realtime-agent-supervisor}"
+BGE_SUPERVISOR="${LIVECLASS_BGE_SUPERVISOR:-$HOME/.local/bin/liveclass-bge-runtime-supervisor}"
+RUNNER_SUPERVISOR="${LIVECLASS_RUNNER_SUPERVISOR:-$HOME/.local/bin/liveclass-gitlab-runner-user}"
+
+PROD_HEALTH_URL="${LIVECLASS_PROD_HEALTH_URL:-http://127.0.0.1:8081/health/ready}"
+DEV_HEALTH_URL="${LIVECLASS_DEV_HEALTH_URL:-http://127.0.0.1:8082/health/ready}"
+BGE_HEALTH_URL="${LIVECLASS_BGE_HEALTH_URL:-http://127.0.0.1:8020/readyz}"
+
+READY_TIMEOUT_SECONDS="${LIVECLASS_READY_TIMEOUT_SECONDS:-180}"
+RELEASE_LINK="${LIVECLASS_DEPLOY_ROOT:-$HOME/.local/share/liveclass/realtime-agent}/current"
+
+if [ -t 1 ]; then
+    GREEN="$(printf '\033[32m')"
+    RED="$(printf '\033[31m')"
+    DIM="$(printf '\033[2m')"
+    OFF="$(printf '\033[0m')"
+else
+    GREEN=''
+    RED=''
+    DIM=''
+    OFF=''
+fi
+
+failed=0
+
+ready() {
+    curl --silent --max-time 3 "$1" 2>/dev/null | grep -q '"status":"ready"'
+}
+
+# supervisor status는 "<이름>: running" 한 줄을 낸다. grep이 파이프라인의 마지막
+# 명령이므로 종료 코드가 그대로 판정이 된다.
+supervisor_running() {
+    "$1" status 2>/dev/null | grep -qi "^$2: running"
+}
+
+print_row() {
+    if [ "$1" = ok ]; then
+        printf '  %sready%s   %s\n' "$GREEN" "$OFF" "$2"
+    else
+        printf '  %sDOWN %s   %s\n' "$RED" "$OFF" "$2"
+        failed=1
+    fi
+}
+
+row_url() {
+    if ready "$2"; then print_row ok "$1"; else print_row down "$1"; fi
+}
+
+row_supervisor() {
+    if supervisor_running "$2" "$3"; then print_row ok "$1"; else print_row down "$1"; fi
+}
+
+report() {
+    failed=0
+    printf '\n----------------------------------------\n'
+    row_url "realtime-agent prod" "$PROD_HEALTH_URL"
+    row_url "realtime-agent dev" "$DEV_HEALTH_URL"
+    row_url "bge-runtime" "$BGE_HEALTH_URL"
+    row_supervisor "LiveKit/Redis tunnel" "$AGENT_SUPERVISOR" "tunnel"
+    row_supervisor "BGE EC2 tunnel" "$BGE_SUPERVISOR" "BGE tunnel"
+    row_supervisor "GitLab Runner" "$RUNNER_SUPERVISOR" "GitLab Runner"
+    printf -- '----------------------------------------\n'
+    if [ -L "$RELEASE_LINK" ]; then
+        release="$(basename "$(readlink -f "$RELEASE_LINK")")"
+        printf '%srelease %s%s\n' "$DIM" "$(printf '%.12s' "$release")" "$OFF"
+    fi
+    return "$failed"
+}
+
+if [ "${1:-}" = status ]; then
+    report || exit 1
+    exit 0
+fi
+
+if [ "${1:-}" != "" ]; then
+    echo "usage: $(basename "$0") [status]" >&2
+    exit 2
+fi
+
+# 이미 떠 있는 것은 건드리지 않는다. 재시작은 진행 중인 강의의 자막을 끊는다.
+if ! supervisor_running "$AGENT_SUPERVISOR" "tunnel"; then
+    echo "* SSH tunnel 기동 (LiveKit/Redis/TURN)"
+    "$AGENT_SUPERVISOR" start-tunnel >/dev/null 2>&1 || true
+    sleep 3
+fi
+
+if ! ready "$PROD_HEALTH_URL" || ! ready "$DEV_HEALTH_URL"; then
+    echo "* realtime-agent 기동 (prod, dev)"
+    "$AGENT_SUPERVISOR" restart-agent >/dev/null 2>&1 || true
+fi
+
+if ! ready "$BGE_HEALTH_URL" || ! supervisor_running "$BGE_SUPERVISOR" "BGE tunnel"; then
+    echo "* bge-runtime 기동 (+ EC2 tunnel)"
+    "$BGE_SUPERVISOR" start >/dev/null 2>&1 || true
+fi
+
+if ! supervisor_running "$RUNNER_SUPERVISOR" "GitLab Runner"; then
+    echo "* GitLab Runner 기동"
+    "$RUNNER_SUPERVISOR" start >/dev/null 2>&1 || true
+fi
+
+echo "* 모델 적재 대기 (최대 ${READY_TIMEOUT_SECONDS}초)"
+waited=0
+while [ "$waited" -lt "$READY_TIMEOUT_SECONDS" ]; do
+    if ready "$PROD_HEALTH_URL" && ready "$DEV_HEALTH_URL" && ready "$BGE_HEALTH_URL"; then
+        break
+    fi
+    sleep 5
+    waited=$((waited + 5))
+done
+
+report || exit 1
+exit 0

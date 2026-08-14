@@ -24,6 +24,7 @@ VLLM_SUPERVISOR_SCRIPT = DEPLOY_DIR / "bin" / "liveclass-whisper-vllm-supervisor
 NEMO_SUPERVISOR_SCRIPT = DEPLOY_DIR / "bin" / "liveclass-nemotron-nemo-supervisor"
 NEMO_RUNTIME_SERVER = DEPLOY_DIR / "runtime" / "nemotron_nemo_server.py"
 RUNNER_CONTROL_SCRIPT = DEPLOY_DIR / "bin" / "liveclass-gitlab-runner-user"
+GPU_STACK_SCRIPT = DEPLOY_DIR / "bin" / "liveclass-gpu-stack"
 INSTALL_SCRIPT = DEPLOY_DIR / "install.sh"
 RUNNER_INSTALL_SCRIPT = DEPLOY_DIR / "install-gitlab-runner-user.sh"
 DNS_REDIRECT_SOURCE = DEPLOY_DIR / "livekit-tunnel-dns.c"
@@ -349,6 +350,7 @@ def test_tunnel_requires_distinct_control_paths(tmp_path: Path) -> None:
         VLLM_BOOTSTRAP_SCRIPT,
         VLLM_SUPERVISOR_SCRIPT,
         RUNNER_CONTROL_SCRIPT,
+        GPU_STACK_SCRIPT,
         INSTALL_SCRIPT,
         RUNNER_INSTALL_SCRIPT,
         TUNNEL_CONFIGURE_SCRIPT,
@@ -822,3 +824,21 @@ def test_nemotron_nemo_runtime_reuses_port_and_counts_ready_files(tmp_path: Path
             first.close()
     finally:
         sys.modules.pop(module_name, None)
+
+
+def test_gpu_stack_helper_checks_without_restarting_running_services() -> None:
+    """status는 조회만 한다. 진행 중인 강의의 자막을 끊지 않아야 한다."""
+
+    source = GPU_STACK_SCRIPT.read_text(encoding="utf-8")
+    status_branch = source.split('if [ "${1:-}" = status ]', 1)[1].split("fi", 1)[0]
+
+    for command in ("start-tunnel", "restart-agent", "start"):
+        assert command not in status_branch
+
+
+def test_gpu_stack_helper_starts_tunnel_before_agent() -> None:
+    """tunnel 없이 agent만 올리면 LiveKit·Redis에 붙지 못한다."""
+
+    source = GPU_STACK_SCRIPT.read_text(encoding="utf-8")
+
+    assert source.index("start-tunnel") < source.index("restart-agent")
